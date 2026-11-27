@@ -326,6 +326,7 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .cal-cell{aspect-ratio:1/1.4;min-height:172px;border:1px solid #ece7d6;border-radius:9px;padding:8px 9px;cursor:pointer;transition:border-color .15s;overflow:visible;}
 .cal-cell:hover{border-color:var(--grass-deep);}
 .cal-cell.empty{aspect-ratio:auto;min-height:0;border:none;cursor:default;background:none;}
+.cal-cell.out{cursor:default;opacity:.35;background:repeating-linear-gradient(45deg,transparent 0 6px,rgba(0,0,0,.03) 6px 12px);}
 .cal-cell.weekend{background:#f7f4ea;}
 .cal-cell.has-match{background:#fdfcf7;border:1px solid #e4e0d2;border-top:4px solid var(--grass-deep);box-shadow:0 3px 8px rgba(20,30,25,0.08);}
 .cal-cell.has-match.comp-kupa{border-top-color:#c08a2e;}
@@ -808,7 +809,13 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 
   <div class="view" id="calendarView">
     <div class="toolbar-row">
-      <h2 style="font-family:'Oswald';margin:0;text-transform:uppercase;color:var(--chalk);">Maç Takvimi 2026-2027</h2>
+      <h2 id="calTitle" style="font-family:'Oswald';margin:0;text-transform:uppercase;color:var(--chalk);">Maç Takvimi 2026-2027</h2>
+      <div style="display:flex;align-items:center;gap:8px;margin-left:auto;margin-right:10px;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--chalk);">Sezon
+          <select id="calSeasonSelect" style="padding:5px 8px;border-radius:6px;"></select>
+        </label>
+        <button class="btn small" id="calNewSeasonBtn">＋ Yeni Sezon</button>
+      </div>
       <button class="btn small primary" id="calPdfBtn">🖨 PDF Çıktı</button>
     </div>
     <div class="calendar-scroll" id="calendarScroll"></div>
@@ -939,7 +946,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.12-1';   // bump on every release
+const APP_VERSION = 'v2026.11.27-1';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1285,6 +1292,75 @@ const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','A
 const SEASON_START = '2026-07-01';
 const SEASON_END = '2027-06-30';
 const DEFAULT_TRAINING_SLOTS = ['Isınma','Act.1','Act.2','Act.3','Act.4'];
+/* ---- Seasons ----
+   A season Y runs 15 July Y → 1 July Y+1. Calendar data is stored by real date,
+   so a season is only a VIEW over a date range: switching or adding seasons
+   never moves, copies or deletes anything, and past seasons stay as they were.
+   The 2–14 July gap (pre-season) belongs to the season that starts that July,
+   so any day already holding data there is still shown and never hidden. */
+const SEASON_FIRST_YEAR = 2026;
+function seasonStartStr(y){ return `${y}-07-15`; }
+function seasonEndStr(y){ return `${y+1}-07-01`; }
+function seasonLabel(y){ return `${y}-${y+1}`; }
+function seasonYearOf(dateStr){
+  const y = parseInt(String(dateStr).slice(0,4),10);
+  return String(dateStr).slice(5) <= '07-01' ? y-1 : y;
+}
+function dayHasCalendarData(dateStr){
+  return !!(state.dayInfo && state.dayInfo[dateStr]) || (state.matches||[]).some(m=>m.date===dateStr);
+}
+function allSeasonYears(){
+  const set = new Set((state.seasons||[]).map(Number).filter(Number.isFinite));
+  set.add(SEASON_FIRST_YEAR);
+  (state.matches||[]).forEach(m=>{ if(m.date) set.add(seasonYearOf(m.date)); });
+  Object.keys(state.dayInfo||{}).forEach(d=>set.add(seasonYearOf(d)));
+  return Array.from(set).sort((a,b)=>a-b);
+}
+function currentSeasonYear(){
+  const years = allSeasonYears();
+  let sel = null;
+  try{ sel = parseInt(localStorage.getItem('mgspview:selectedSeason')||'',10); }catch(e){}
+  if(Number.isFinite(sel) && years.includes(sel)) return sel;
+  const t = seasonYearOf(todayLocalStr());
+  if(years.includes(t)) return t;
+  return years[years.length-1];
+}
+function setCurrentSeasonYear(y){
+  try{ localStorage.setItem('mgspview:selectedSeason', String(y)); }catch(e){}
+}
+function todayLocalStr(){ const n=new Date(); return `${n.getFullYear()}-${pad2(n.getMonth()+1)}-${pad2(n.getDate())}`; }
+function renderSeasonPicker(){
+  const sel = document.getElementById('calSeasonSelect');
+  if(!sel) return;
+  const cur = currentSeasonYear();
+  sel.innerHTML = allSeasonYears().slice().reverse().map(y=>`<option value="${y}" ${y===cur?'selected':''}>${seasonLabel(y)}</option>`).join('');
+  const title = document.getElementById('calTitle');
+  if(title) title.textContent = 'Maç Takvimi '+seasonLabel(cur);
+}
+function openNewSeasonModal(){
+  const years = allSeasonYears();
+  const next = years[years.length-1] + 1;
+  openModal('Yeni Sezon Ekle', `
+    <label style="display:block;font-size:11px;color:#6b6f63;margin-bottom:4px;">Sezonun başladığı yıl</label>
+    <input id="nsYear" type="number" min="2000" max="2100" step="1" value="${next}">
+    <div id="nsInfo" style="font-size:12px;color:#6b6f63;margin-top:8px;"></div>
+    <div style="font-size:11px;color:#8a8f80;margin-top:8px;">Diğer sezonlardaki maçlar, antrenmanlar ve günlük programlar olduğu gibi kalır; üstteki sezon seçiminden istediğin zaman geri dönebilirsin.</div>
+  `, async ()=>{
+    const y = parseInt(document.getElementById('nsYear').value,10);
+    if(!Number.isFinite(y) || y<2000 || y>2100){ toast('Geçerli bir yıl yaz'); return; }
+    const list = new Set((state.seasons||[]).map(Number));
+    allSeasonYears().forEach(x=>list.add(x));
+    list.add(y);
+    state.seasons = Array.from(list).sort((a,b)=>a-b);
+    await storeSet('seasons', state.seasons);
+    setCurrentSeasonYear(y);
+    renderSeasonPicker(); renderCalendar(); scrollToCurrentMonth();
+    toast(`${seasonLabel(y)} sezonu eklendi ✓`);
+  });
+  const inp = document.getElementById('nsYear'), info = document.getElementById('nsInfo');
+  const upd = ()=>{ const y=parseInt(inp.value,10); info.textContent = Number.isFinite(y) ? `${seasonLabel(y)} sezonu: 15 Temmuz ${y} – 1 Temmuz ${y+1}${years.includes(y)?' (zaten var)':''}` : ''; };
+  inp.addEventListener('input', upd); upd();
+}
 function pad2(n){ return String(n).padStart(2,'0'); }
 function dateToStr(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
 function dayDiffStr(a,b){
@@ -1430,9 +1506,12 @@ function scrollToCurrentMonth(){
 function renderCalendar(){
   const container = document.getElementById('calendarScroll');
   if(!container) return;
+  renderSeasonPicker();
   const matchDates = state.matches.map(m=>m.date).sort();
-  const seasonStart = new Date(SEASON_START+'T00:00:00');
-  const seasonEnd = new Date(SEASON_END+'T00:00:00');
+  const seasonY = currentSeasonYear();
+  const sStartStr = seasonStartStr(seasonY), sEndStr = seasonEndStr(seasonY);
+  const seasonStart = new Date(sStartStr+'T00:00:00');
+  const seasonEnd = new Date(sEndStr+'T00:00:00');
   const weekdayHeader = `<div class="cal-weekday-header">${['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'].map(w=>`<div>${w}</div>`).join('')}</div>`;
   let html = '';
   let cursor = new Date(seasonStart.getFullYear(), seasonStart.getMonth(), 1);
@@ -1446,6 +1525,12 @@ function renderCalendar(){
     for(let day=1; day<=daysInMonth; day++){
       const dateStr = `${y}-${pad2(mo+1)}-${pad2(day)}`;
       const dObj = new Date(y,mo,day);
+      // Outside this season's dates: a dimmed placeholder — unless the day
+      // already holds data that belongs to this season (pre-season gap).
+      if((dateStr < sStartStr || dateStr > sEndStr) && !(seasonYearOf(dateStr)===seasonY && dayHasCalendarData(dateStr))){
+        html += `<div class="cal-cell out"><div class="cal-cell-head"><span class="cal-cell-daynum"><span class="cal-cell-dd">${day}</span></span></div></div>`;
+        continue;
+      }
       const isWeekend = dObj.getDay()===0 || dObj.getDay()===6;
       const dayMatches = state.matches.filter(m=>m.date===dateStr);
       const dayInfo = state.dayInfo[dateStr];
@@ -1497,8 +1582,13 @@ function renderCalendar(){
   });
 }
 function openCalPdfModal(){
-  if(state.matches.length<2){ toast('Çıktı alabilmek için en az 2 maç girilmiş olmalı'); return; }
-  const sorted = state.matches.slice().sort((a,b)=> a.date<b.date?-1:1);
+  // Only the selected season's matches are offered (falls back to all if the
+  // season has fewer than two, so nothing that worked before stops working).
+  const sy = currentSeasonYear();
+  let pool = state.matches.filter(m=>m.date && seasonYearOf(m.date)===sy);
+  if(pool.length<2) pool = state.matches.slice();
+  if(pool.length<2){ toast('Çıktı alabilmek için en az 2 maç girilmiş olmalı'); return; }
+  const sorted = pool.sort((a,b)=> a.date<b.date?-1:1);
   /* Native <select> options can't be styled (Chrome ignores italics, iPad shows
      its own wheel), so the matches are listed as rows instead — that's the only
      way friendlies reliably show in italics on every device. */
@@ -1963,6 +2053,7 @@ async function init(){
   state.programIndex = await storeGet('program-index', []);
   state.matches = await storeGet('matches', []);
   state.dayInfo = await storeGet('dayInfo', {});
+  state.seasons = await storeGet('seasons', []);
 
   await loadProgramFor(state.program.date, 'am');
 
@@ -5496,7 +5587,7 @@ function openTextEditModal(tid, isNew){
    and one browser. Copying the HTML file to another device therefore carries
    the app but none of the content — these two functions move the data. */
 function collectBackupKeys(){
-  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale']);
+  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale','seasons']);
   // Per-record keys are discovered from the indexes plus a raw storage sweep,
   // so nothing is missed even if an index is out of date.
   (state.drawingIndex||[]).forEach(d=>keys.add('drawing:'+d.id));
@@ -6146,6 +6237,11 @@ function bindEvents(){
 
   document.getElementById('printBtn').addEventListener('click', openPrintModal);
   document.getElementById('calPdfBtn').addEventListener('click', openCalPdfModal);
+  document.getElementById('calNewSeasonBtn').addEventListener('click', openNewSeasonModal);
+  document.getElementById('calSeasonSelect').addEventListener('change', e=>{
+    setCurrentSeasonYear(parseInt(e.target.value,10));
+    renderSeasonPicker(); renderCalendar(); scrollToCurrentMonth();
+  });
 
   document.getElementById('newFolderBtn').addEventListener('click', ()=>{
     openModal('Yeni Klasör', '<input id="mInput" placeholder="Klasör adı">', async ()=>{
