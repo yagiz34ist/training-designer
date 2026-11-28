@@ -113,6 +113,10 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .pdfm-row.on{background:rgba(63,174,108,.2);font-weight:700;}
 .pdfm-row.prep{font-style:italic;color:#5c6057;}
 .pdfm-row.prep.on{color:var(--ink);}
+.pdfm-row.camp{color:#8a5a12;font-weight:600;}
+.camp-toggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink);margin:10px 0 4px;padding:8px 10px;border:1px dashed #d9c08a;border-radius:8px;background:#fdf8ec;cursor:pointer;}
+.camp-toggle input{width:auto;margin:0;}
+.cal-camp-tag{font-family:'JetBrains Mono';font-size:9.5px;font-weight:700;letter-spacing:.03em;color:#8a5a12;background:#fbeccc;border:1px solid #e8c98a;border-radius:5px;padding:2px 5px;margin-bottom:3px;display:inline-block;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
 .pdfm-note{font-size:10.5px;color:#8a8f80;margin-top:8px;}
 .sync-status{font-size:12px;margin-left:4px;opacity:.8;cursor:default;white-space:nowrap;}
 .sync-status.sync-err{color:#ff8a8a;opacity:1;}
@@ -960,7 +964,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.28-4';   // bump on every release
+const APP_VERSION = 'v2026.11.28-5';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1387,6 +1391,10 @@ function brandSeasonSelectHtml(y){
     <select id="mBrandSeason" style="margin-bottom:6px;">${allSeasonYears().slice().reverse().map(k=>`<option value="${k}" ${k===y?'selected':''}>${seasonLabel(k)}</option>`).join('')}</select>
     <div style="font-size:11px;color:#8a8f80;margin-bottom:10px;">Değişiklik sadece seçili sezona uygulanır; diğer sezonlar olduğu gibi kalır.</div>`;
 }
+/* Camp start days: an independent mark on a date (any day type), stored as a
+   list of dates. Offered as a start point in the calendar PDF alongside matches. */
+function isCampStart(ds){ return (state.campStarts||[]).includes(ds); }
+function campTagHtml(ds){ return isCampStart(ds) ? `<div class="cal-camp-tag">⛺ KAMP BAŞLANGICI</div>` : ''; }
 function todayLocalStr(){ const n=new Date(); return `${n.getFullYear()}-${pad2(n.getMonth()+1)}-${pad2(n.getDate())}`; }
 function renderSeasonPicker(){
   const sel = document.getElementById('calSeasonSelect');
@@ -1643,7 +1651,7 @@ function renderCalendar(){
       const headHtml = `<div class="cal-cell-head"><span class="cal-cell-daynum"><span class="cal-cell-dd">${day}</span><span class="cal-cell-mo">${MONTHS_TR[dObj.getMonth()].slice(0,3)}</span><span class="cal-cell-wd">${WEEKDAYS_SHORT_TR[dObj.getDay()]}</span></span>${hasContent?'':`<button class="cal-cell-add" data-date="${dateStr}" title="Gün ekle">＋</button>`}</div>`;
       html += `<div class="cal-cell ${isWeekend?'weekend':''} ${extraClass}${moFirst}" data-date="${dateStr}">
         ${headHtml}
-        <div class="cal-cell-body">${body}</div>
+        <div class="cal-cell-body">${campTagHtml(dateStr)}${body}</div>
       </div>`;
     }
   }
@@ -1672,28 +1680,37 @@ function openCalPdfModal(){
   // season has fewer than two, so nothing that worked before stops working).
   const sy = currentSeasonYear();
   let pool = state.matches.filter(m=>m.date && m.date>=seasonStartStr(sy) && m.date<=seasonEndStr(sy));
-  if(pool.length<2) pool = state.matches.slice();
-  if(pool.length<2){ toast('Çıktı alabilmek için en az 2 maç girilmiş olmalı'); return; }
+  let camps = (state.campStarts||[]).filter(d=>d>=seasonStartStr(sy) && d<=seasonEndStr(sy));
+  if(pool.length + camps.length < 2){ pool = state.matches.slice(); camps = (state.campStarts||[]).slice(); }
+  if(!pool.length || pool.length + camps.length < 2){ toast('Çıktı alabilmek için en az 2 maç (ya da bir kamp başlangıcı ve bir maç) girilmiş olmalı'); return; }
   const sorted = pool.sort((a,b)=> a.date<b.date?-1:1);
+  // Start list = camp starts + matches, by date; end list = matches only.
+  const campRowsHtml = camps.map(ds=>{
+    const d = new Date(ds+'T00:00:00');
+    return {date:ds, html:`<div class="pdfm-row camp" data-id="camp:${ds}">⛺ ${pad2(d.getDate())} ${MONTHS_TR[d.getMonth()].slice(0,3)} ${d.getFullYear()} — Kamp Başlangıcı</div>`};
+  });
   /* Native <select> options can't be styled (Chrome ignores italics, iPad shows
      its own wheel), so the matches are listed as rows instead — that's the only
      way friendlies reliably show in italics on every device. */
-  const rowsHtml = sorted.map(m=>{
+  const matchRowHtml = m=>{
     const d = new Date(m.date+'T00:00:00');
     const prep = m.competition==='hazirlik';
     const label = `${pad2(d.getDate())} ${MONTHS_TR[d.getMonth()].slice(0,3)} ${d.getFullYear()} — ${capFirstOnly(m.opponent||'')}${prep?' (H)':''}`;
     return `<div class="pdfm-row${prep?' prep':''}" data-id="${m.id}">${escapeHtml(label)}</div>`;
-  }).join('');
-  let fromId = sorted[0].id;
-  let toId = (sorted[1]||sorted[0]).id;
+  };
+  const rowsHtml = sorted.map(matchRowHtml).join('');
+  const matchRowsByDate = sorted.map(m=>({date:m.date, html: matchRowHtml(m)}));
+  const fromRowsHtml = campRowsHtml.concat(matchRowsByDate).sort((a,b)=> a.date<b.date?-1:(a.date>b.date?1:0)).map(r=>r.html).join('');
+  let fromId = camps.length ? 'camp:'+camps[camps.length-1] : sorted[0].id;
+  let toId = camps.length ? ((sorted.find(m=>m.date>=camps[camps.length-1])||sorted[sorted.length-1]).id) : (sorted[1]||sorted[0]).id;
   openModal('PDF Çıktı — Maç Aralığı Seç', `
     <div class="pdfm-cols">
-      <div><div class="pdfm-label">Başlangıç Maçı</div><div class="pdfm-list" id="pdfFromList">${rowsHtml}</div></div>
+      <div><div class="pdfm-label">Başlangıç (Maç / Kamp)</div><div class="pdfm-list" id="pdfFromList">${fromRowsHtml}</div></div>
       <div><div class="pdfm-label">Bitiş Maçı</div><div class="pdfm-list" id="pdfToList">${rowsHtml}</div></div>
     </div>
     <div class="pdfm-note"><i>İtalik</i> ve <b>(H)</b> ile işaretliler hazırlık maçıdır.</div>
   `, async ()=>{
-    const fromM = state.matches.find(m=>m.id===fromId);
+    const fromM = String(fromId).startsWith('camp:') ? {date:String(fromId).slice(5)} : state.matches.find(m=>m.id===fromId);
     const toM = state.matches.find(m=>m.id===toId);
     if(!fromM || !toM) return;
     let fromDate = fromM.date, toDate = toM.date;
@@ -1745,6 +1762,7 @@ function buildDayCellBody(dateStr, matchDates){
     const labels = computeDayLabels(dateStr, matchDates);
     body = labels.map(l=>`<span class="cal-tag ${l.type}">${l.text}</span>`).join('');
   }
+  body = campTagHtml(dateStr) + body;
   return {body, extraClass, hasHead: true};
 }
 function buildCalendarPrintArea(fromDate, toDate){
@@ -1944,8 +1962,19 @@ function openDayModal(dateStr){
       <button type="button" class="daytype-tab" data-type="off">🛌<br>İzin</button>
       <button type="button" class="daytype-tab" data-type="travel">✈️<br>Seyahat</button>
     </div>
+    <label class="camp-toggle"><input type="checkbox" id="mCampStart" ${isCampStart(dateStr)?'checked':''}> ⛺ Bu gün kamp başlangıcı</label>
     <div id="dayTypeBody"></div>
   `, async ()=>{
+    {
+      const want = document.getElementById('mCampStart').checked;
+      if(want !== isCampStart(dateStr)){
+        const set = new Set(state.campStarts||[]);
+        if(want) set.add(dateStr); else set.delete(dateStr);
+        state.campStarts = Array.from(set).sort();
+        await storeSet('campStarts', state.campStarts);
+        renderCalendar();
+      }
+    }
     if(activeType==='match'){
       const opponentEl = document.getElementById('mOpponent');
       if(!opponentEl) return;
@@ -2173,6 +2202,7 @@ async function init(){
   state.dayInfo = await storeGet('dayInfo', {});
   state.seasons = await storeGet('seasons', []);
   state.weekMeta = await storeGet('weekMeta', {});
+  state.campStarts = await storeGet('campStarts', []);
   state.seasonBrand = await storeGet('seasonBrand', {});
   if(!state.seasonBrand || !Object.keys(state.seasonBrand).length){
     // First run with per-season identity: today's name/logo/colours become the
@@ -5723,7 +5753,7 @@ function openTextEditModal(tid, isNew){
    and one browser. Copying the HTML file to another device therefore carries
    the app but none of the content — these two functions move the data. */
 function collectBackupKeys(){
-  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale','seasons','seasonBrand','weekMeta']);
+  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale','seasons','seasonBrand','weekMeta','campStarts']);
   // Per-record keys are discovered from the indexes plus a raw storage sweep,
   // so nothing is missed even if an index is out of date.
   (state.drawingIndex||[]).forEach(d=>keys.add('drawing:'+d.id));
