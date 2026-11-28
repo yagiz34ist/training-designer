@@ -268,6 +268,10 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .cal-print-area .cal-tag{font-size:11px;padding:4px 7px;}
 .cal-print-area .ct-total{font-size:11px;padding-top:5px;}
 .cal-print-area .cpa-grid{width:100%;gap:3mm;}
+.cpa-week-strip{min-height:5mm;display:flex;align-items:center;gap:2mm;padding:0 2mm;border-bottom:.4mm solid var(--grass-deep);font-family:'JetBrains Mono';font-size:9.5px;letter-spacing:.05em;color:#6b6f63;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.cpa-week-strip b{font-size:12px;color:var(--ink);margin-left:1mm;}
+.cpa-ws-sep{color:#b9b6a8;}
+.cpa-ws-fill{border-bottom:none;}
 .cpa-compact.cal-grid{margin-bottom:0;width:100%;max-width:277mm;}
 /* Height comes from grid-auto-rows (set per range), so cells fill the page
    exactly; overflow is clipped rather than pushing the grid onto a 2nd page. */
@@ -320,6 +324,16 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .calendar-scroll{flex:1;min-height:0;overflow-y:auto;background:var(--paper);border-radius:12px;padding:8px 22px 22px;color:var(--ink);}
 .cal-month-title{font-family:'Oswald';font-size:15px;text-transform:uppercase;letter-spacing:.03em;color:var(--grass-deep);border-bottom:2px solid var(--grass-deep);padding:14px 0 6px;margin:0 0 8px;position:sticky;top:0;background:var(--paper);z-index:1;}
 .cal-month:first-child .cal-month-title{padding-top:6px;}
+.cal-month-banner{grid-column:1/-1;position:sticky;top:0;z-index:2;background:var(--paper);margin-top:12px;}
+.cal-month-banner:first-child{margin-top:0;}
+.cal-month-banner .cal-month-title{position:static;margin-bottom:6px;}
+.cal-month-banner .cal-weekday-header{margin-bottom:2px;min-width:0 !important;}
+.cal-grid-cont{margin-bottom:0;}
+.cal-week-strip{grid-column:1/-1;display:flex;gap:8px;align-items:center;margin:6px 0 -1px;}
+.cws-item{display:flex;align-items:center;gap:6px;border:1px solid #e4e0d2;border-radius:6px;padding:3px 4px 3px 8px;background:#fff;font-family:'JetBrains Mono';font-size:10px;letter-spacing:.04em;color:#8b8f80;cursor:pointer;}
+.cws-item select{border:none;background:transparent;font-family:'JetBrains Mono';font-size:12px;font-weight:700;color:var(--ink);padding:1px 2px;cursor:pointer;}
+.cws-item.set{border-color:var(--grass-deep);color:var(--grass-deep);}
+.cal-cell.month-first{box-shadow:inset 3px 0 0 var(--grass-deep);}
 .cal-weekday-header{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:5px;}
 .cal-weekday-header div{font-family:'JetBrains Mono';font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:#8b8f80;text-align:center;}
 .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:20px;}
@@ -946,7 +960,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.28-1';   // bump on every release
+const APP_VERSION = 'v2026.11.28-4';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1329,6 +1343,50 @@ function currentSeasonYear(){
 function setCurrentSeasonYear(y){
   try{ localStorage.setItem('mgspview:selectedSeason', String(y)); }catch(e){}
 }
+/* ---- Club identity per season ----
+   seasonBrand = { "<year>": {clubName, clubLogo, c1, c2} }. A season with no
+   entry of its own wears the nearest earlier season's identity (so a new
+   season starts as the previous one). Editing one season first freezes every
+   other known season as it currently looks, so changing club, colours or logo
+   later never touches seasons already planned or played. Page height (pageH)
+   stays one global print setting. */
+let DEFAULT_LOGO_SRC = '';
+function brandFor(y){
+  const sb = state.seasonBrand || {};
+  const ys = Object.keys(sb).map(Number).filter(Number.isFinite).sort((a,b)=>a-b);
+  if(!ys.length) return null;
+  let pick = ys[0];
+  ys.forEach(k=>{ if(k<=y) pick = k; });
+  return sb[pick];
+}
+function brandEditYear(){
+  return state.tab==='calendar' ? currentSeasonYear() : seasonYearOf(state.program.date);
+}
+function applyBrandFor(y){
+  const b = brandFor(y);
+  if(!b) return;
+  state.clubName = b.clubName || 'Muğlaspor';
+  state.clubLogo = b.clubLogo || null;
+  if(b.c1 && b.c2) state.printTheme = Object.assign({}, state.printTheme, {c1:b.c1, c2:b.c2});
+  const nt = document.getElementById('clubNameText'); if(nt) nt.textContent = state.clubName;
+  document.title = state.clubName;
+  const li = document.getElementById('clubLogoImg'); if(li) li.src = state.clubLogo || DEFAULT_LOGO_SRC;
+  applyPrintTheme();
+}
+async function saveBrandForSeason(y, patch){
+  const sb = Object.assign({}, state.seasonBrand || {});
+  allSeasonYears().forEach(k=>{ if(k!==y && !sb[k]){ const cur = brandFor(k); if(cur) sb[k] = Object.assign({}, cur); } });
+  const base = brandFor(y) || {clubName:state.clubName, clubLogo:state.clubLogo, c1:state.printTheme.c1, c2:state.printTheme.c2};
+  sb[y] = Object.assign({}, base, patch);
+  state.seasonBrand = sb;
+  const ok = await storeSet('seasonBrand', sb);
+  return ok;
+}
+function brandSeasonSelectHtml(y){
+  return `<label style="display:block;font-size:11px;color:#6b6f63;margin-bottom:4px;">Sezon</label>
+    <select id="mBrandSeason" style="margin-bottom:6px;">${allSeasonYears().slice().reverse().map(k=>`<option value="${k}" ${k===y?'selected':''}>${seasonLabel(k)}</option>`).join('')}</select>
+    <div style="font-size:11px;color:#8a8f80;margin-bottom:10px;">Değişiklik sadece seçili sezona uygulanır; diğer sezonlar olduğu gibi kalır.</div>`;
+}
 function todayLocalStr(){ const n=new Date(); return `${n.getFullYear()}-${pad2(n.getMonth()+1)}-${pad2(n.getDate())}`; }
 function renderSeasonPicker(){
   const sel = document.getElementById('calSeasonSelect');
@@ -1500,36 +1558,56 @@ function scrollToCurrentMonth(){
   const todayCell = container.querySelector(`.cal-cell[data-date="${todayKey}"]`);
   if(todayCell){ todayCell.scrollIntoView({block:'center'}); return; }
   let key = now.getFullYear()+'-'+now.getMonth();
-  let el = container.querySelector(`.cal-month[data-monthkey="${key}"]`);
-  if(!el) el = container.querySelector('.cal-month');
+  let el = container.querySelector(`[data-monthkey="${key}"]`);
+  if(!el) el = container.querySelector('[data-monthkey]');
   if(el) el.scrollIntoView({block:'start'});
 }
 function renderCalendar(){
   const container = document.getElementById('calendarScroll');
   if(!container) return;
   renderSeasonPicker();
+  applyBrandFor(currentSeasonYear());
   const matchDates = state.matches.map(m=>m.date).sort();
   const seasonY = currentSeasonYear();
   const sStartStr = seasonStartStr(seasonY), sEndStr = seasonEndStr(seasonY);
   const seasonStart = new Date(sStartStr+'T00:00:00');
   const seasonEnd = new Date(sEndStr+'T00:00:00');
   const weekdayHeader = `<div class="cal-weekday-header">${['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'].map(w=>`<div>${w}</div>`).join('')}</div>`;
-  let html = '';
-  let cursor = new Date(seasonStart.getFullYear(), seasonStart.getMonth(), 1);
-  while(cursor <= seasonEnd){
-    const y = cursor.getFullYear(), mo = cursor.getMonth();
-    const firstOfMonth = new Date(y,mo,1);
-    const daysInMonth = new Date(y,mo+1,0).getDate();
-    const offset = (firstOfMonth.getDay()+6)%7; // Monday-start offset
-    html += `<div class="cal-month" data-monthkey="${y}-${mo}"><div class="cal-month-title">${MONTHS_TR[mo]} ${y}</div>${weekdayHeader}<div class="cal-grid">`;
-    for(let i=0;i<offset;i++) html += `<div class="cal-cell empty"></div>`;
-    for(let day=1; day<=daysInMonth; day++){
-      const dateStr = `${y}-${pad2(mo+1)}-${pad2(day)}`;
-      const dObj = new Date(y,mo,day);
-      // Outside this season's dates: a dimmed placeholder — unless the day
-      // already holds data that belongs to this season (pre-season gap).
+  /* One continuous Monday–Sunday grid for the whole season: weeks are never
+     split at a month change. A month banner (name + weekday row) is inserted
+     above the week in which that month's 1st falls. */
+  let html = '<div class="cal-grid cal-grid-cont">';
+  const firstMonth = new Date(seasonStart.getFullYear(), seasonStart.getMonth(), 1);
+  const lastDay = new Date(seasonEnd.getFullYear(), seasonEnd.getMonth()+1, 0);
+  const gridStart = new Date(firstMonth); gridStart.setDate(gridStart.getDate() - (gridStart.getDay()+6)%7);
+  const gridEnd = new Date(lastDay); gridEnd.setDate(gridEnd.getDate() + (7 - ((gridEnd.getDay()+6)%7) - 1));
+  const wdRow = `<div class="cal-weekday-header">${['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'].map(w=>`<div>${w}</div>`).join('')}</div>`;
+  for(let wk = new Date(gridStart); wk <= gridEnd; wk.setDate(wk.getDate()+7)){
+    // banner for any month whose 1st falls in this week (and is within the season months)
+    for(let k=0;k<7;k++){
+      const dd = new Date(wk.getFullYear(), wk.getMonth(), wk.getDate()+k);
+      if(dd.getDate()===1 && dd >= firstMonth && dd <= lastDay){
+        html += `<div class="cal-month-banner" data-monthkey="${dd.getFullYear()}-${dd.getMonth()}"><div class="cal-month-title">${MONTHS_TR[dd.getMonth()]} ${dd.getFullYear()}</div>${wdRow}</div>`;
+      }
+    }
+    // Week strip: HAFTA (1–48) and CYCLE (1–8, N), stored by the week's Monday.
+    {
+      const wkKey = `${wk.getFullYear()}-${pad2(wk.getMonth()+1)}-${pad2(wk.getDate())}`;
+      const wm = (state.weekMeta||{})[wkKey] || {};
+      const hOpts = ['<option value="">–</option>'].concat(Array.from({length:48},(_,i)=>`<option value="${i+1}" ${String(wm.hafta)===String(i+1)?'selected':''}>${i+1}</option>`)).join('');
+      const cOpts = ['<option value="">–</option>'].concat(['1','2','3','4','5','6','7','8','N'].map(v=>`<option value="${v}" ${String(wm.cycle)===v?'selected':''}>${v}</option>`)).join('');
+      html += `<div class="cal-week-strip" data-week="${wkKey}">
+        <label class="cws-item${wm.hafta?' set':''}"><span>HAFTA</span><select data-wfield="hafta">${hOpts}</select></label>
+        <label class="cws-item${wm.cycle?' set':''}"><span>CYCLE</span><select data-wfield="cycle">${cOpts}</select></label>
+      </div>`;
+    }
+    for(let k=0;k<7;k++){
+    const dObj = new Date(wk.getFullYear(), wk.getMonth(), wk.getDate()+k);
+    const y = dObj.getFullYear(), mo = dObj.getMonth(), day = dObj.getDate();
+    const dateStr = `${y}-${pad2(mo+1)}-${pad2(day)}`;
+    const moFirst = day===1 ? ' month-first' : '';
       if((dateStr < sStartStr || dateStr > sEndStr) && !(seasonYearOf(dateStr)===seasonY && dayHasCalendarData(dateStr))){
-        html += `<div class="cal-cell out"><div class="cal-cell-head"><span class="cal-cell-daynum"><span class="cal-cell-dd">${day}</span></span></div></div>`;
+        html += `<div class="cal-cell out${moFirst}"><div class="cal-cell-head"><span class="cal-cell-daynum"><span class="cal-cell-dd">${day}</span><span class="cal-cell-mo">${MONTHS_TR[mo].slice(0,3)}</span></span></div></div>`;
         continue;
       }
       const isWeekend = dObj.getDay()===0 || dObj.getDay()===6;
@@ -1563,23 +1641,30 @@ function renderCalendar(){
       }
       const hasContent = dayMatches.length || hasTraining || hasOff || hasTravel;
       const headHtml = `<div class="cal-cell-head"><span class="cal-cell-daynum"><span class="cal-cell-dd">${day}</span><span class="cal-cell-mo">${MONTHS_TR[dObj.getMonth()].slice(0,3)}</span><span class="cal-cell-wd">${WEEKDAYS_SHORT_TR[dObj.getDay()]}</span></span>${hasContent?'':`<button class="cal-cell-add" data-date="${dateStr}" title="Gün ekle">＋</button>`}</div>`;
-      html += `<div class="cal-cell ${isWeekend?'weekend':''} ${extraClass}" data-date="${dateStr}">
+      html += `<div class="cal-cell ${isWeekend?'weekend':''} ${extraClass}${moFirst}" data-date="${dateStr}">
         ${headHtml}
         <div class="cal-cell-body">${body}</div>
       </div>`;
     }
-    const totalCells = offset + daysInMonth;
-    const trailing = (7 - (totalCells % 7)) % 7;
-    for(let i=0;i<trailing;i++) html += `<div class="cal-cell empty"></div>`;
-    html += `</div></div>`;
-    cursor.setMonth(cursor.getMonth()+1);
   }
+  html += '</div>';
   container.innerHTML = html;
   container.querySelectorAll('.cal-cell-add').forEach(btn=>{
     btn.addEventListener('click', (e)=>{ e.stopPropagation(); openDayModal(btn.dataset.date); });
   });
   container.querySelectorAll('.cal-cell[data-date]').forEach(cell=>{
     cell.addEventListener('click', ()=> openDayModal(cell.dataset.date));
+  });
+  container.querySelectorAll('.cal-week-strip select').forEach(sel=>{
+    sel.addEventListener('change', async ()=>{
+      const key = sel.closest('.cal-week-strip').dataset.week;
+      const wm = Object.assign({}, (state.weekMeta||{})[key]);
+      if(sel.value) wm[sel.dataset.wfield] = sel.value; else delete wm[sel.dataset.wfield];
+      state.weekMeta = Object.assign({}, state.weekMeta);
+      if(Object.keys(wm).length) state.weekMeta[key] = wm; else delete state.weekMeta[key];
+      sel.closest('.cws-item').classList.toggle('set', !!sel.value);
+      await storeSet('weekMeta', state.weekMeta);
+    });
   });
 }
 function openCalPdfModal(){
@@ -1693,11 +1778,41 @@ function buildCalendarPrintArea(fromDate, toDate){
     gridEnd = new Date(end); gridEnd.setDate(gridEnd.getDate()+endOffset);
   }
 
+  /* HAFTA / CYCLE strip above each printed row. Rows in a short range don't
+     start on Monday, so a row can straddle two weeks: the strip is split into
+     one segment per week, each spanning exactly that week's columns. Shown only
+     when at least one week in the range has a value. */
+  const wkOf = ds=>{ const d=new Date(ds+'T00:00:00'); d.setDate(d.getDate()-(d.getDay()+6)%7); return dateToStr(d); };
+  const wmAll = state.weekMeta || {};
+  const rowLen = compact ? colCount : 7;
+  let showStrips = false;
+  for(let d=new Date(gridStart); d<=gridEnd; d.setDate(d.getDate()+7)){ const m=wmAll[wkOf(dateToStr(d))]; if(m && (m.hafta||m.cycle)) showStrips = true; }
+  { const m=wmAll[wkOf(dateToStr(gridEnd))]; if(m && (m.hafta||m.cycle)) showStrips = true; }
+  const stripHtml = rowStart=>{
+    let out = '', d = new Date(rowStart), i = 0;
+    while(i<rowLen && d<=gridEnd){
+      const key = wkOf(dateToStr(d));
+      let n = 0;
+      while(i<rowLen && d<=gridEnd && wkOf(dateToStr(d))===key){ n++; i++; d.setDate(d.getDate()+1); }
+      const m = wmAll[key] || {};
+      const parts = [];
+      if(m.hafta) parts.push(`HAFTA <b>${escapeHtml(String(m.hafta))}</b>`);
+      if(m.cycle) parts.push(`CYCLE <b>${escapeHtml(String(m.cycle))}</b>`);
+      out += `<div class="cpa-week-strip" style="grid-column:span ${n};">${parts.join('<span class="cpa-ws-sep">·</span>')}</div>`;
+    }
+    // a short last row: fill the rest so the day cells start on a fresh row
+    if(i<rowLen) out += `<div class="cpa-week-strip cpa-ws-fill" style="grid-column:span ${rowLen-i};"></div>`;
+    return out;
+  };
+
   let cellsHtml = '';
   let cursor = new Date(gridStart);
+  let cellIdx = 0;
   while(cursor<=gridEnd){
     const dateStr = dateToStr(cursor);
     const inRange = dateStr>=fromDate && dateStr<=toDate;
+    if(showStrips && cellIdx % rowLen === 0) cellsHtml += stripHtml(cursor);
+    cellIdx++;
     if(!inRange){
       cellsHtml += `<div class="cal-cell empty"></div>`;
     } else {
@@ -1722,7 +1837,8 @@ function buildCalendarPrintArea(fromDate, toDate){
   // grid can really use. The old figure was optimistic, which is why a busy
   // day's "Toplam Süre" line fell off the bottom.
   const GRID_H = 210 - 12 - 6 - 9, GAP = 3;
-  const maxCellH = Math.max(34, (GRID_H - (rowCount-1)*GAP) / rowCount);
+  const STRIP_H = showStrips ? 5 + GAP : 0;   // strip row + its gap
+  const maxCellH = Math.max(34, (GRID_H - (rowCount-1)*GAP - rowCount*STRIP_H) / rowCount);
   const gridStyleAttr = compact
     ? ` style="grid-template-columns:repeat(${colCount},1fr);grid-auto-rows:auto;gap:${GAP}mm;--cellMaxH:${maxCellH.toFixed(1)}mm;"`
     : '';
@@ -2038,6 +2154,7 @@ async function init(){
   if(syncConfigured()){ try{ await pullSync(); }catch(e){} }
   setSyncStatus(syncGet(SYNC.DIRTY)==='1' ? 'pending' : 'ok');
   document.getElementById('topDate').value = state.program.date;
+  if(!DEFAULT_LOGO_SRC) DEFAULT_LOGO_SRC = document.getElementById('clubLogoImg').getAttribute('src') || '';
   const savedName = await storeGet('clubName', null);
   const savedLogo = await storeGet('clubLogo', null);
   if(savedName){ state.clubName = savedName; document.getElementById('clubNameText').textContent = savedName; document.title = savedName; }
@@ -2055,6 +2172,15 @@ async function init(){
   state.matches = await storeGet('matches', []);
   state.dayInfo = await storeGet('dayInfo', {});
   state.seasons = await storeGet('seasons', []);
+  state.weekMeta = await storeGet('weekMeta', {});
+  state.seasonBrand = await storeGet('seasonBrand', {});
+  if(!state.seasonBrand || !Object.keys(state.seasonBrand).length){
+    // First run with per-season identity: today's name/logo/colours become the
+    // identity of every season that exists so far.
+    state.seasonBrand = {};
+    allSeasonYears().forEach(y=>{ state.seasonBrand[y] = {clubName:state.clubName, clubLogo:state.clubLogo||null, c1:state.printTheme.c1, c2:state.printTheme.c2}; });
+    await storeSet('seasonBrand', state.seasonBrand);
+  }
 
   await loadProgramFor(state.program.date, 'am');
 
@@ -2238,6 +2364,7 @@ function renderSessionSwitch(){
 }
 
 function renderProgramMeta(){
+  applyBrandFor(seasonYearOf(state.program.date));
   renderSessionSwitch();
   if(!state.program.dayStatus) state.program.dayStatus = {};
   reconcileSectionsWithCalendar();
@@ -2916,7 +3043,9 @@ function openPrintModal(){
 function openPrintThemeModal(){
   const presets = ['#12522f','#0b3d24','#1b2c22','#2e6ff2','#8b5cf6','#d92e2e','#e2a53d','#14b8a6','#8a8f89','#111111'];
   const presetHtml = presets.map(c=>`<button type="button" class="theme-swatch" data-color="${c}" style="background:${c}"></button>`).join('');
+  const by = brandEditYear();
   openModal('Antrenman Kağıdı Renk Teması', `
+    ${brandSeasonSelectHtml(by)}
     <div style="font-size:11px;color:#6b6f63;margin-bottom:8px;">Arka plan çıktı tasarrufu için her zaman beyaz kalır. Aşağıdan iki vurgu rengi seç, kağıdın teması bu iki renkle oluşturulur.</div>
     <label style="display:block;font-size:11px;color:#6b6f63;margin:8px 0 4px;">Ana Renk</label>
     <div style="display:flex;align-items:center;gap:8px;">
@@ -2929,14 +3058,20 @@ function openPrintThemeModal(){
       <div class="theme-swatch-row" id="c2Swatches">${presetHtml}</div>
     </div>
   `, async ()=>{
-    state.printTheme = {
-      c1: document.getElementById('mThemeC1').value,
-      c2: document.getElementById('mThemeC2').value,
-      pageH: state.printTheme.pageH || 295
-    };
-    applyPrintTheme();
-    await storeSet('printTheme', state.printTheme);
-    toast('Renk teması güncellendi ✓');
+    const y = parseInt(document.getElementById('mBrandSeason').value,10);
+    const c1 = document.getElementById('mThemeC1').value, c2 = document.getElementById('mThemeC2').value;
+    await saveBrandForSeason(y, {c1, c2});
+    if(y===brandEditYear()){
+      state.printTheme = { c1, c2, pageH: state.printTheme.pageH || 295 };
+      applyPrintTheme();
+      await storeSet('printTheme', state.printTheme);
+    }
+    toast(`${seasonLabel(y)} renk teması güncellendi ✓`);
+  });
+  document.getElementById('mBrandSeason').addEventListener('change', e=>{
+    const b = brandFor(parseInt(e.target.value,10)) || {};
+    if(b.c1) document.getElementById('mThemeC1').value = b.c1;
+    if(b.c2) document.getElementById('mThemeC2').value = b.c2;
   });
   document.querySelectorAll('#c1Swatches .theme-swatch').forEach(b=>b.addEventListener('click', ()=>{ document.getElementById('mThemeC1').value=b.dataset.color; }));
   document.querySelectorAll('#c2Swatches .theme-swatch').forEach(b=>b.addEventListener('click', ()=>{ document.getElementById('mThemeC2').value=b.dataset.color; }));
@@ -5588,7 +5723,7 @@ function openTextEditModal(tid, isNew){
    and one browser. Copying the HTML file to another device therefore carries
    the app but none of the content — these two functions move the data. */
 function collectBackupKeys(){
-  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale','seasons']);
+  const keys = new Set(['folders','drawing-index','program-index','roster','teams','matches','dayInfo','clubName','clubLogo','printTheme','tokenScale','seasons','seasonBrand','weekMeta']);
   // Per-record keys are discovered from the indexes plus a raw storage sweep,
   // so nothing is missed even if an index is out of date.
   (state.drawingIndex||[]).forEach(d=>keys.add('drawing:'+d.id));
@@ -5976,7 +6111,9 @@ function pruneEmptyTexts(){
 }
 
 function openBrandEditModal(){
+  const by = brandEditYear();
   openModal('Kulüp Adı ve Logosu', `
+    ${brandSeasonSelectHtml(by)}
     <label style="display:block;font-size:11px;color:#6b6f63;margin-bottom:4px;">Kulüp Adı</label>
     <input id="mClubName" value="${escapeAttr(state.clubName)}" placeholder="Kulüp adı">
     <label style="display:block;font-size:11px;color:#6b6f63;margin:8px 0 4px;">Logo</label>
@@ -5985,13 +6122,10 @@ function openBrandEditModal(){
       <input id="mLogoFile" type="file" accept="image/*" style="flex:1;">
     </div>
   `, async ()=>{
+    const y = parseInt(document.getElementById('mBrandSeason').value,10);
+    const patch = {};
     const name = document.getElementById('mClubName').value.trim();
-    if(name){
-      state.clubName = name;
-      document.getElementById('clubNameText').textContent = name;
-      document.title = name;
-      await storeSet('clubName', name);
-    }
+    if(name) patch.clubName = name;
     const fileInput = document.getElementById('mLogoFile');
     const file = fileInput.files && fileInput.files[0];
     if(file){
@@ -6001,14 +6135,27 @@ function openBrandEditModal(){
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      state.clubLogo = dataUrl;
-      document.getElementById('clubLogoImg').src = dataUrl;
-      const ok = await storeSet('clubLogo', dataUrl);
-      if(!ok) toast('Logo çok büyük olabilir, kaydedilemedi');
+      patch.clubLogo = dataUrl;
     }
-    toast('Kulüp bilgileri güncellendi ✓');
+    const ok = await saveBrandForSeason(y, patch);
+    if(!ok){ toast('Logo çok büyük olabilir, kaydedilemedi'); }
+    if(y===brandEditYear()){
+      // the season on screen: refresh what is showing (global keys kept as
+      // the latest edit, for older copies of the app)
+      applyBrandFor(y);
+      if(patch.clubName) await storeSet('clubName', patch.clubName);
+      if(patch.clubLogo) await storeSet('clubLogo', patch.clubLogo);
+      if(state.tab==='calendar') renderCalendar(); else { renderProgramMeta(); }
+    }
+    if(ok) toast(`${seasonLabel(y)} kulüp bilgileri güncellendi ✓`);
   });
   const preview = document.getElementById('mLogoPreview');
+  document.getElementById('mBrandSeason').addEventListener('change', e=>{
+    const b = brandFor(parseInt(e.target.value,10)) || {};
+    document.getElementById('mClubName').value = b.clubName || '';
+    preview.src = b.clubLogo || DEFAULT_LOGO_SRC;
+    document.getElementById('mLogoFile').value = '';
+  });
   document.getElementById('mLogoFile').addEventListener('change', e=>{
     const file = e.target.files && e.target.files[0];
     if(!file) return;
