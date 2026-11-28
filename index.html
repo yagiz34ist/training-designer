@@ -946,7 +946,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.27-1';   // bump on every release
+const APP_VERSION = 'v2026.11.28-1';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1293,18 +1293,19 @@ const SEASON_START = '2026-07-01';
 const SEASON_END = '2027-06-30';
 const DEFAULT_TRAINING_SLOTS = ['Isınma','Act.1','Act.2','Act.3','Act.4'];
 /* ---- Seasons ----
-   A season Y runs 15 July Y → 1 July Y+1. Calendar data is stored by real date,
+   A season Y runs 15 June Y → 1 July Y+1 (the last two weeks overlap the
+   next season's camp start; those days simply show in both). Calendar data is stored by real date,
    so a season is only a VIEW over a date range: switching or adding seasons
    never moves, copies or deletes anything, and past seasons stay as they were.
-   The 2–14 July gap (pre-season) belongs to the season that starts that July,
-   so any day already holding data there is still shown and never hidden. */
+   A day outside the range that already holds data owned by the season is
+   still shown, so nothing is ever hidden. */
 const SEASON_FIRST_YEAR = 2026;
-function seasonStartStr(y){ return `${y}-07-15`; }
+function seasonStartStr(y){ return `${y}-06-15`; }
 function seasonEndStr(y){ return `${y+1}-07-01`; }
 function seasonLabel(y){ return `${y}-${y+1}`; }
 function seasonYearOf(dateStr){
   const y = parseInt(String(dateStr).slice(0,4),10);
-  return String(dateStr).slice(5) <= '07-01' ? y-1 : y;
+  return String(dateStr).slice(5) < '06-15' ? y-1 : y;
 }
 function dayHasCalendarData(dateStr){
   return !!(state.dayInfo && state.dayInfo[dateStr]) || (state.matches||[]).some(m=>m.date===dateStr);
@@ -1358,7 +1359,7 @@ function openNewSeasonModal(){
     toast(`${seasonLabel(y)} sezonu eklendi ✓`);
   });
   const inp = document.getElementById('nsYear'), info = document.getElementById('nsInfo');
-  const upd = ()=>{ const y=parseInt(inp.value,10); info.textContent = Number.isFinite(y) ? `${seasonLabel(y)} sezonu: 15 Temmuz ${y} – 1 Temmuz ${y+1}${years.includes(y)?' (zaten var)':''}` : ''; };
+  const upd = ()=>{ const y=parseInt(inp.value,10); info.textContent = Number.isFinite(y) ? `${seasonLabel(y)} sezonu: 15 Haziran ${y} – 1 Temmuz ${y+1}${years.includes(y)?' (zaten var)':''}` : ''; };
   inp.addEventListener('input', upd); upd();
 }
 function pad2(n){ return String(n).padStart(2,'0'); }
@@ -1585,7 +1586,7 @@ function openCalPdfModal(){
   // Only the selected season's matches are offered (falls back to all if the
   // season has fewer than two, so nothing that worked before stops working).
   const sy = currentSeasonYear();
-  let pool = state.matches.filter(m=>m.date && seasonYearOf(m.date)===sy);
+  let pool = state.matches.filter(m=>m.date && m.date>=seasonStartStr(sy) && m.date<=seasonEndStr(sy));
   if(pool.length<2) pool = state.matches.slice();
   if(pool.length<2){ toast('Çıktı alabilmek için en az 2 maç girilmiş olmalı'); return; }
   const sorted = pool.sort((a,b)=> a.date<b.date?-1:1);
