@@ -294,12 +294,30 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .cpk-type{font-family:'JetBrains Mono';font-size:7px;font-weight:700;color:#12522f;letter-spacing:.04em;}
 .cpk-opp{font-size:9px;font-weight:700;color:var(--ink);line-height:1.1;overflow-wrap:anywhere;}
 .cpk-opp span{font-weight:400;color:#6b6f63;}
-.cpk-off{background:#fbf1de;border-color:#e2a53d;}
+.cpk-cell.has-match{background:#fdfcf7;border:.3mm solid #e4e0d2;border-top:1.2mm solid #12522f;box-shadow:0 .6mm 1.6mm rgba(20,30,25,.12);}
+.cpk-cell.has-match.comp-kupa{border-top-color:#c08a2e;}
+.cpk-cell.has-match.comp-avrupa{border-top-color:#3f6fb5;}
+.cpk-cell.has-match.comp-hazirlik{border-top-color:#8a8f80;}
+.cpk-cell .cal-match-big{flex:1;min-height:0;height:auto;gap:.6mm;padding:0;}
+.cpk-cell .cmb-comp-line{font-size:7px;}
+.cpk-cell .cmb-week-line{font-size:6.5px;}
+.cpk-cell .cmb-teams{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:1mm;}
+.cpk-cell .cmb-emoji{font-size:10px;}
+.cpk-cell .cmb-names{font-size:8.5px;line-height:1.15;}
+.cpk-cell .cmb-score{font-size:10px;margin-top:0;}
+.cpk-cell .cmb-time{font-size:7px;}
+.cpk-cell.has-match.comp-kupa .cmb-comp-line,.cpk-cell.has-match.comp-kupa .cmb-names b,.cpk-cell.has-match.comp-kupa .cmb-score{color:#a8761f;}
+.cpk-cell.has-match.comp-avrupa .cmb-comp-line,.cpk-cell.has-match.comp-avrupa .cmb-names b,.cpk-cell.has-match.comp-avrupa .cmb-score{color:#3f6fb5;}
+.cpk-cell.has-match.comp-hazirlik .cmb-comp-line,.cpk-cell.has-match.comp-hazirlik .cmb-names b,.cpk-cell.has-match.comp-hazirlik .cmb-score{color:#6b6f63;}
+.cpk-off{background:#fff;}
+.cpk-off .cpk-big{color:var(--ink);font-family:'Oswald';font-weight:400;font-size:11px;letter-spacing:.08em;}
 .cpk-travel{background:#eef3fb;border-color:#9db7e0;}
 .cpk-big{flex:1;display:flex;align-items:center;justify-content:center;font-family:'Oswald';font-weight:700;font-size:12px;letter-spacing:.05em;color:#a9761f;}
 .cpk-travel .cpk-big{color:#3d63a8;}
 .cpk-phys{flex:1;display:flex;align-items:center;justify-content:center;font-family:'Oswald';font-size:15px;font-weight:700;letter-spacing:.04em;color:var(--ink);}
 .cpk-sep{color:#b9b6a8;margin:0 1mm;font-weight:400;}
+.cpk-phys{flex-wrap:wrap;text-align:center;line-height:1.1;}
+.cpk-phys .phys-text{font-size:11px;}
 .cpk-double{font-family:'JetBrains Mono';font-size:6.5px;font-weight:700;color:#fff;background:#12522f;border-radius:1mm;padding:.3mm 1mm;align-self:flex-start;letter-spacing:.04em;}
 .cpk-dim{font-family:'JetBrains Mono';font-size:8px;color:#8b8f80;font-weight:400;}
 .cpa-compact.cal-grid{margin-bottom:0;width:100%;max-width:277mm;}
@@ -991,7 +1009,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.28-6';   // bump on every release
+const APP_VERSION = 'v2026.11.28-8';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1529,6 +1547,8 @@ function compactMatchHtml(m){
   </div>`;
 }
 function formatPhysicalTheme(code){
+  // Only cdef codes get the red capitals; free text such as "Gym (Kuvvet)" is shown as written.
+  if(code && !/^[cdef]+$/i.test(code)) return `<span class="phys-text">${escapeHtml(code)}</span>`;
   return (code||'').split('').map(ch => /[A-Z]/.test(ch) ? `<span class="phys-upper">${escapeHtml(ch)}</span>` : escapeHtml(ch)).join('');
 }
 /* The five valid CDEF day patterns; the capital letter marks the emphasised
@@ -1816,12 +1836,9 @@ function campCellHtml(ds){
   const camp = isCampStart(ds) ? `<div class="cpk-camp">⛺ KAMP BAŞLANGICI</div>` : '';
   let body = '', cls = '';
   if(ms.length){
-    cls = 'cpk-match';
-    body = ms.map(m=>{
-      const comp = {lig:'LİG',kupa:'KUPA',avrupa:'AVRUPA',hazirlik:'HAZIRLIK'}[m.competition]||'LİG';
-      const venue = m.venue==='away' ? 'D' : 'İ';
-      return `<div class="cpk-type">⚽ ${comp}</div><div class="cpk-opp">${escapeHtml(capFirstOnly(m.opponent||''))} <span>(${venue})</span>${m.score?` <b>${escapeHtml(m.score)}</b>`:''}</div>`;
-    }).join('');
+    // Same match block as the detailed (Maç Haftası) print, scaled to the cell.
+    cls = 'has-match comp-'+(ms[0].competition||'lig');
+    body = ms.map(m=>compactMatchHtml(m)).join('');
   } else if(info && info.type==='off'){
     cls = 'cpk-off'; body = `<div class="cpk-big">İZİN</div>`;
   } else if(info && info.type==='travel'){
@@ -2033,7 +2050,7 @@ function fitCalendarCells(area){
 function trainingFieldsHtml(p, data){
   data = data || {};
   const sections = data.sections || [];
-  const physOpts = ['','cdef','cdEf','cdeF','CDef','Cdef'];
+  const physOpts = ['','cdef','cdEf','cdeF','CDef','Cdef','Gym (Kuvvet)'];
   const v = k => escapeAttr(data[k] || '');
   return `
     <label style="display:block;font-size:11px;color:#6b6f63;margin-bottom:4px;">Fiziksel Tema</label>
