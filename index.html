@@ -276,6 +276,32 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .cpa-week-strip b{font-size:12px;color:var(--ink);margin-left:1mm;}
 .cpa-ws-sep{color:#b9b6a8;}
 .cpa-ws-fill{border-bottom:none;}
+/* Kamp çıktısı */
+.cpk-grid{display:grid;grid-template-columns:15mm repeat(7,1fr);width:100%;max-width:285mm;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.cpk-wd{gap:1.5mm;margin-bottom:1mm;}
+.cpk-wd div{font-family:'JetBrains Mono';font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:#8b8f80;text-align:center;}
+.cpk-week{display:flex;flex-direction:column;justify-content:center;gap:1mm;border-right:.5mm solid var(--grass-deep,#12522f);padding-right:1.5mm;text-align:right;}
+.cpk-week div{display:flex;flex-direction:column;line-height:1.05;}
+.cpk-week span{font-family:'JetBrains Mono';font-size:6.5px;letter-spacing:.06em;color:#8b8f80;}
+.cpk-week b{font-family:'Oswald';font-size:13px;color:var(--ink);}
+.cpk-cell{border:.3mm solid #e4e0d2;border-radius:1.5mm;padding:1mm 1.5mm;overflow:hidden;display:flex;flex-direction:column;gap:.4mm;background:#fff;min-width:0;}
+.cpk-outside{border:none;background:repeating-linear-gradient(45deg,transparent 0 3px,rgba(0,0,0,.035) 3px 6px);}
+.cpk-head{font-family:'JetBrains Mono';font-size:7.5px;color:#12522f;letter-spacing:.02em;white-space:nowrap;}
+.cpk-head b{font-size:10px;color:var(--ink);}
+.cpk-head span{color:#8b8f80;}
+.cpk-camp{font-family:'JetBrains Mono';font-size:6.5px;font-weight:700;color:#8a5a12;background:#fbeccc;border-radius:1mm;padding:.3mm 1mm;align-self:flex-start;white-space:nowrap;}
+.cpk-match{border-color:#12522f;border-width:.5mm;background:#f1f8f3;}
+.cpk-type{font-family:'JetBrains Mono';font-size:7px;font-weight:700;color:#12522f;letter-spacing:.04em;}
+.cpk-opp{font-size:9px;font-weight:700;color:var(--ink);line-height:1.1;overflow-wrap:anywhere;}
+.cpk-opp span{font-weight:400;color:#6b6f63;}
+.cpk-off{background:#fbf1de;border-color:#e2a53d;}
+.cpk-travel{background:#eef3fb;border-color:#9db7e0;}
+.cpk-big{flex:1;display:flex;align-items:center;justify-content:center;font-family:'Oswald';font-weight:700;font-size:12px;letter-spacing:.05em;color:#a9761f;}
+.cpk-travel .cpk-big{color:#3d63a8;}
+.cpk-phys{flex:1;display:flex;align-items:center;justify-content:center;font-family:'Oswald';font-size:15px;font-weight:700;letter-spacing:.04em;color:var(--ink);}
+.cpk-sep{color:#b9b6a8;margin:0 1mm;font-weight:400;}
+.cpk-double{font-family:'JetBrains Mono';font-size:6.5px;font-weight:700;color:#fff;background:#12522f;border-radius:1mm;padding:.3mm 1mm;align-self:flex-start;letter-spacing:.04em;}
+.cpk-dim{font-family:'JetBrains Mono';font-size:8px;color:#8b8f80;font-weight:400;}
 .cpa-compact.cal-grid{margin-bottom:0;width:100%;max-width:277mm;}
 /* Height comes from grid-auto-rows (set per range), so cells fill the page
    exactly; overflow is clipped rather than pushing the grid onto a 2nd page. */
@@ -834,7 +860,8 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
         </label>
         <button class="btn small" id="calNewSeasonBtn">＋ Yeni Sezon</button>
       </div>
-      <button class="btn small primary" id="calPdfBtn">🖨 PDF Çıktı</button>
+      <button class="btn small" id="calCampPdfBtn" title="Kamp başlangıcından bir maça kadar, tek yatay A4'te özet takvim">⛺ Kamp Çıktısı</button>
+      <button class="btn small primary" id="calPdfBtn" title="Maçtan maça detaylı takvim">🖨 Maç Haftası Çıktısı</button>
     </div>
     <div class="calendar-scroll" id="calendarScroll"></div>
   </div>
@@ -964,7 +991,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.28-5';   // bump on every release
+const APP_VERSION = 'v2026.11.28-6';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1732,6 +1759,116 @@ function openCalPdfModal(){
   };
   wire('pdfFromList', ()=>fromId, v=>{ fromId = v; });
   wire('pdfToList',   ()=>toId,   v=>{ toId = v; });
+}
+/* ================= KAMP ÇIKTISI =================
+   A summary calendar for a whole camp (often ~7 weeks) on ONE landscape A4:
+   Monday-aligned weeks, a narrow HAFTA/CYCLE column on the left, and per day
+   only the date, the day type (match / off / travel), the physical theme
+   (cdef) and whether it is a double session. No session content. */
+function openCampPdfModal(){
+  const sy = currentSeasonYear();
+  let camps = (state.campStarts||[]).filter(d=>d>=seasonStartStr(sy) && d<=seasonEndStr(sy));
+  if(!camps.length) camps = (state.campStarts||[]).slice();
+  if(!camps.length){ toast('Önce takvimde bir günü "Kamp başlangıcı" olarak işaretle (güne tıkla)'); return; }
+  camps.sort();
+  const matches = state.matches.filter(m=>m.date && m.date>=camps[0]).sort((a,b)=> a.date<b.date?-1:1);
+  if(!matches.length){ toast('Kamp başlangıcından sonra girilmiş bir maç yok'); return; }
+  const dLbl = ds=>{ const d=new Date(ds+'T00:00:00'); return `${pad2(d.getDate())} ${MONTHS_TR[d.getMonth()].slice(0,3)} ${d.getFullYear()}`; };
+  const campRows = camps.map(ds=>`<div class="pdfm-row camp" data-id="${ds}">⛺ ${dLbl(ds)} — Kamp Başlangıcı</div>`).join('');
+  const matchRows = matches.map(m=>{
+    const prep = m.competition==='hazirlik';
+    return `<div class="pdfm-row${prep?' prep':''}" data-id="${m.id}" data-date="${m.date}">${escapeHtml(`${dLbl(m.date)} — ${capFirstOnly(m.opponent||'')}${prep?' (H)':''}`)}</div>`;
+  }).join('');
+  let fromDate = camps[camps.length-1];
+  let toId = (matches.find(m=>m.date>=fromDate)||matches[matches.length-1]).id;
+  openModal('Kamp Çıktısı — Aralık Seç', `
+    <div class="pdfm-cols">
+      <div><div class="pdfm-label">Kamp Başlangıcı</div><div class="pdfm-list" id="campFromList">${campRows}</div></div>
+      <div><div class="pdfm-label">Bitiş Maçı</div><div class="pdfm-list" id="campToList">${matchRows}</div></div>
+    </div>
+    <div class="pdfm-note">Tüm aralık tek yatay A4 sayfaya sığdırılır: tarih, maç / izin / seyahat, fiziksel tema ve çift antrenman.</div>
+  `, async ()=>{
+    const toM = state.matches.find(m=>m.id===toId);
+    if(!toM) return;
+    let a = fromDate, b = toM.date;
+    if(a>b){ const t=a; a=b; b=t; }
+    buildCampPrintArea(a, b);
+    setTimeout(()=>{
+      window.print();
+      document.getElementById('calendarPrintArea').classList.remove('show');
+      const ps = document.getElementById('calPrintPageStyle'); if(ps) ps.remove();
+    }, 100);
+  }, true);
+  const wire = (listId, get, set)=>{
+    const list = document.getElementById(listId);
+    const paint = ()=> list.querySelectorAll('.pdfm-row').forEach(r=>r.classList.toggle('on', r.dataset.id===get()));
+    list.querySelectorAll('.pdfm-row').forEach(r=>r.addEventListener('click', ()=>{ set(r.dataset.id); paint(); }));
+    paint();
+  };
+  wire('campFromList', ()=>fromDate, v=>{ fromDate = v; });
+  wire('campToList', ()=>toId, v=>{ toId = v; });
+}
+function campCellHtml(ds){
+  const d = new Date(ds+'T00:00:00');
+  const head = `<div class="cpk-head"><b>${d.getDate()}</b> ${MONTHS_TR[d.getMonth()].slice(0,3).toLocaleUpperCase('tr')} <span>${WEEKDAYS_SHORT_TR[d.getDay()]}</span></div>`;
+  const ms = state.matches.filter(m=>m.date===ds);
+  const info = state.dayInfo[ds];
+  const camp = isCampStart(ds) ? `<div class="cpk-camp">⛺ KAMP BAŞLANGICI</div>` : '';
+  let body = '', cls = '';
+  if(ms.length){
+    cls = 'cpk-match';
+    body = ms.map(m=>{
+      const comp = {lig:'LİG',kupa:'KUPA',avrupa:'AVRUPA',hazirlik:'HAZIRLIK'}[m.competition]||'LİG';
+      const venue = m.venue==='away' ? 'D' : 'İ';
+      return `<div class="cpk-type">⚽ ${comp}</div><div class="cpk-opp">${escapeHtml(capFirstOnly(m.opponent||''))} <span>(${venue})</span>${m.score?` <b>${escapeHtml(m.score)}</b>`:''}</div>`;
+    }).join('');
+  } else if(info && info.type==='off'){
+    cls = 'cpk-off'; body = `<div class="cpk-big">İZİN</div>`;
+  } else if(info && info.type==='travel'){
+    cls = 'cpk-travel'; body = `<div class="cpk-big">✈ SEYAHAT</div>`;
+  } else if(info && info.type==='training'){
+    cls = 'cpk-training';
+    if(info.double && Array.isArray(info.sessions) && info.sessions.length===2){
+      const ph = info.sessions.map(s=>s && s.physical ? formatPhysicalTheme(s.physical) : '—');
+      body = `<div class="cpk-double">ÇİFT ANTRENMAN</div><div class="cpk-phys">${ph[0]} <span class="cpk-sep">/</span> ${ph[1]}</div>`;
+    } else {
+      body = `<div class="cpk-phys">${info.physical ? formatPhysicalTheme(info.physical) : '<span class="cpk-dim">Antrenman</span>'}</div>`;
+    }
+  }
+  return `<div class="cpk-cell ${cls}">${head}${camp}${body}</div>`;
+}
+function buildCampPrintArea(fromDate, toDate){
+  const area = document.getElementById('calendarPrintArea');
+  const start = new Date(fromDate+'T00:00:00'), end = new Date(toDate+'T00:00:00');
+  const gStart = new Date(start); gStart.setDate(gStart.getDate()-(gStart.getDay()+6)%7);
+  const gEnd = new Date(end); gEnd.setDate(gEnd.getDate()+(6-((gEnd.getDay()+6)%7)));
+  const weeks = Math.round((gEnd - gStart)/86400000 + 1) / 7;
+  // Landscape A4 210mm − margins 12 − area padding 6 − title 9 − weekday row 6
+  const GRID_H = 210 - 12 - 6 - 9 - 6, GAP = 1.5;
+  const rowH = Math.max(12, (GRID_H - (weeks-1)*GAP) / weeks);
+  let html = '';
+  for(let wk = new Date(gStart); wk <= gEnd; wk.setDate(wk.getDate()+7)){
+    const key = dateToStr(wk);
+    const wm = (state.weekMeta||{})[key] || {};
+    html += `<div class="cpk-week">${wm.hafta?`<div><span>HAFTA</span><b>${escapeHtml(String(wm.hafta))}</b></div>`:''}${wm.cycle?`<div><span>CYCLE</span><b>${escapeHtml(String(wm.cycle))}</b></div>`:''}</div>`;
+    for(let k=0;k<7;k++){
+      const dd = new Date(wk.getFullYear(), wk.getMonth(), wk.getDate()+k);
+      const ds = dateToStr(dd);
+      html += (ds<fromDate || ds>toDate) ? `<div class="cpk-cell cpk-outside"></div>` : campCellHtml(ds);
+    }
+  }
+  const fl = `${start.getDate()} ${MONTHS_TR[start.getMonth()]} ${start.getFullYear()}`;
+  const tl = `${end.getDate()} ${MONTHS_TR[end.getMonth()]} ${end.getFullYear()}`;
+  area.innerHTML = `
+    <div class="cpa-title">${escapeHtml(trUpper(state.clubName||'Muğlaspor'))} — Kamp Takvimi (${fl} – ${tl})</div>
+    <div class="cpk-grid cpk-wd"><div></div>${['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'].map(w=>`<div>${w}</div>`).join('')}</div>
+    <div class="cpk-grid" style="grid-auto-rows:${rowH.toFixed(1)}mm;gap:${GAP}mm;">${html}</div>
+  `;
+  let pageStyle = document.getElementById('calPrintPageStyle');
+  if(!pageStyle){ pageStyle = document.createElement('style'); pageStyle.id='calPrintPageStyle'; document.head.appendChild(pageStyle); }
+  pageStyle.textContent = '@page{size:A4 landscape;margin:6mm;}';
+  area.classList.remove('cpa-center-v');
+  area.classList.add('show');
 }
 function buildDayCellBody(dateStr, matchDates){
   const dayMatches = state.matches.filter(m=>m.date===dateStr);
@@ -6416,6 +6553,7 @@ function bindEvents(){
   document.getElementById('printBtn').addEventListener('click', openPrintModal);
   document.getElementById('calPdfBtn').addEventListener('click', openCalPdfModal);
   document.getElementById('calNewSeasonBtn').addEventListener('click', openNewSeasonModal);
+  document.getElementById('calCampPdfBtn').addEventListener('click', openCampPdfModal);
   document.getElementById('calSeasonSelect').addEventListener('change', e=>{
     setCurrentSeasonYear(parseInt(e.target.value,10));
     renderSeasonPicker(); renderCalendar(); scrollToCurrentMonth();
