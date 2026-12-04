@@ -361,6 +361,11 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .dn-f.wide{grid-column:1/-1;}
 .lib-form-grid label{display:block;font-size:10px;color:#6b6f63;margin-bottom:3px;text-transform:uppercase;font-family:'JetBrains Mono';}
 .lib-form-grid input{width:100%;box-sizing:border-box;}
+.lib-pos-title{font-family:'JetBrains Mono';font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#6b6f63;margin:12px 0 6px;padding-top:10px;border-top:1px dashed #e4e0d2;}
+.lib-pos-grid{display:grid;grid-template-columns:minmax(84px,auto) 1fr 1fr 1fr;gap:6px 8px;align-items:center;}
+.lib-pos-grid .lpg-h{font-size:10px;color:#6b6f63;text-transform:uppercase;font-family:'JetBrains Mono';}
+.lib-pos-grid .lpg-l{font-size:12.5px;font-weight:600;color:var(--ink);}
+.modal .lib-pos-grid input{width:100%;box-sizing:border-box;min-width:0;margin:0;}
 .lib-sec-title{font-family:'Oswald';font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--grass-deep);margin:14px 0 6px;}
 .lib-day-row{display:flex;gap:6px;flex-wrap:wrap;}
 .lib-day-btn{padding:7px 12px;border-radius:7px;border:1px solid #d9d5c5;background:#fff;color:#6b6f63;font-family:'JetBrains Mono';font-size:14px;font-weight:700;cursor:pointer;letter-spacing:.04em;}
@@ -1009,7 +1014,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.11.28-8';   // bump on every release
+const APP_VERSION = 'v2026.12.03-1';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -3903,6 +3908,7 @@ function switchTab(tab){
 /* Library detail: video clip + session parameters + measured distances.
    Stored on the index entry so the list can show them without loading
    each full drawing. */
+const LIB_POSITIONS = [['stoper','Stoperler'],['bek','Bekler'],['ortasaha','Orta Sahalar'],['kanat','Kanatlar'],['forvet','Forvetler']];
 function openLibraryItemModal(id){
   const entry = state.drawingIndex.find(d=>d.id===id);
   if(!entry) return;
@@ -3942,6 +3948,15 @@ function openLibraryItemModal(id){
       <div><label>Yüksek Şiddet</label><input id="libYs" placeholder="10m" value="${escapeAttr(m.ysMesafe||'')}"></div>
       <div><label>Sprint</label><input id="libSp" placeholder="10m" value="${escapeAttr(m.sprint||'')}"></div>
     </div>
+    <div class="lib-pos-title">Mevkisel</div>
+    <div class="lib-pos-grid">
+      <div class="lpg-h"></div><div class="lpg-h">Total Distance</div><div class="lpg-h">HSR</div><div class="lpg-h">Sprint</div>
+      ${LIB_POSITIONS.map(([k,lbl])=>{ const v=(m.mevkiMesafe||{})[k]||{}; return `
+      <div class="lpg-l">${lbl}</div>
+      <input data-pos="${k}" data-f="td" placeholder="m" value="${escapeAttr(v.td||'')}">
+      <input data-pos="${k}" data-f="hsr" placeholder="m" value="${escapeAttr(v.hsr||'')}">
+      <input data-pos="${k}" data-f="sp" placeholder="m" value="${escapeAttr(v.sp||'')}">`; }).join('')}
+    </div>
 
     <div class="lib-sec-title">Not</div>
     <textarea id="libNot" rows="3" style="width:100%;padding:8px;border:1px solid #e4e0d2;border-radius:6px;font-size:13px;box-sizing:border-box;resize:vertical;">${escapeHtml(m.not||'')}</textarea>
@@ -3959,6 +3974,14 @@ function openLibraryItemModal(id){
       mesafe: document.getElementById('libMes').value.trim(),
       ysMesafe: document.getElementById('libYs').value.trim(),
       sprint: document.getElementById('libSp').value.trim(),
+      mevkiMesafe: (()=>{
+        const out = {};
+        document.querySelectorAll('.lib-pos-grid input[data-pos]').forEach(inp=>{
+          const v = inp.value.trim();
+          if(v){ (out[inp.dataset.pos] = out[inp.dataset.pos] || {})[inp.dataset.f] = v; }
+        });
+        return out;
+      })(),
       not: document.getElementById('libNot').value.trim()
     });
     await storeSet('drawing-index', state.drawingIndex);
