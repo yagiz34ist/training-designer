@@ -1049,7 +1049,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.12.27-3';   // bump on every release
+const APP_VERSION = 'v2026.12.27-4';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -4044,7 +4044,7 @@ const LIB_POSITIONS = [['stoper','Stoperler'],['bek','Bekler'],['ortasaha','Orta
    the number is the next free one for that theme+act (editable). Stored as
    entry.meta.kod. Two drills may never share an ID: saving is refused until
    the clash is fixed. */
-const DRILL_THEMES = [['ATT','Hücum'],['DEF','Savunma'],['TA','Hücum Geçişi'],['TD','Savunma Geçişi'],['SP','Duran Top'],['FF','Futbol Fitness'],['PAS','Pas Drili']];
+const DRILL_THEMES = [['ATT','Hücum'],['DEF','Savunma'],['TA','Hücum Geçişi'],['TD','Savunma Geçişi'],['SP','Duran Top'],['FF','Futbol Fitness'],['PAS','Pas Drili'],['IND','Bireyseller']];
 const DRILL_ACTS = ['A1','A2','A3','A4'];
 function normalizeDrillId(s){
   const map = {'ç':'C','Ç':'C','ğ':'G','Ğ':'G','ı':'I','İ':'I','ö':'O','Ö':'O','ş':'S','Ş':'S','ü':'U','Ü':'U'};
@@ -4073,6 +4073,7 @@ function nextDrillNum(theme, act, exceptId){
 function guessDrillTheme(folderId){
   const top = trLower((folderPath(folderId)||'').split(' > ')[0]||'');
   if(!top) return '';
+  if(top.includes('bireysel')) return 'IND';
   if(top.includes('geçiş')) return top.includes('savunma') ? 'TD' : 'TA';
   if(top.includes('hücum')) return 'ATT';
   if(top.includes('savunma')) return 'DEF';
