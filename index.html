@@ -383,6 +383,17 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .ct-metrics.ct-actual{color:#12522f;font-weight:700;}
 .ct-m-tag{display:inline-block;font-size:.85em;font-weight:700;padding:0 2px;border-radius:2px;background:rgba(0,0,0,.06);}
 .ct-actual .ct-m-tag{background:#12522f;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.drill-id-row{display:flex;align-items:center;gap:8px;}
+.drill-id-row label{font-family:'JetBrains Mono';font-size:11px;font-weight:700;color:#12522f;}
+.modal .drill-id-row select{flex:1;margin:0;min-width:0;font-family:'JetBrains Mono';font-weight:700;}
+.modal .drill-id-row .drill-id-num{width:70px;flex:0 0 70px;margin:0;font-family:'JetBrains Mono';font-weight:700;text-align:center;}
+.drill-id-preview{font-family:'JetBrains Mono';font-size:15px;font-weight:700;color:#12522f;letter-spacing:.05em;margin-top:6px;min-height:18px;}
+.drill-id-legacy{font-size:11px;color:#8a5a12;margin-top:2px;}
+.drill-id-warn{font-size:11px;color:#c0392b;min-height:14px;margin-top:3px;}
+.id-clash{border-color:#d92e2e !important;box-shadow:0 0 0 2px rgba(217,46,46,.25) !important;}
+.board-id-btn{font-family:'JetBrains Mono';font-weight:700;opacity:.75;}
+.board-id-btn.has-id{color:var(--amber);opacity:1;}
+.lib-id-tag{display:inline-block;font-family:'JetBrains Mono';font-size:10px;font-weight:700;color:#12522f;background:#e6f1ea;border:1px solid #bcd7c6;border-radius:4px;padding:0 4px;margin-right:6px;vertical-align:1px;}
 .lib-pos-title{font-family:'JetBrains Mono';font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#6b6f63;margin:12px 0 6px;padding-top:10px;border-top:1px dashed #e4e0d2;}
 .lib-pos-grid{display:grid;grid-template-columns:minmax(84px,auto) 1fr 1fr 1fr;gap:6px 8px;align-items:center;}
 .lib-pos-grid .lpg-h{font-size:10px;color:#6b6f63;text-transform:uppercase;font-family:'JetBrains Mono';}
@@ -837,6 +848,7 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
           </select>
         </label>
         <div class="sep"></div>
+        <button class="btn small board-id-btn" id="drawingIdBtn" title="Antrenman ID'si — Tema-Act-Numara (örn. ATT-A1-001)">ID —</button>
         <input id="drawingNameInput" placeholder="Çizim adı" style="border:1px solid var(--line);background:var(--ink);color:var(--chalk);border-radius:6px;padding:6px 8px;font-size:12px;width:110px;">
         <select id="drawingFolderSelect" class="tb-select"></select>
         <button class="btn small" id="saveDrawingBtn">Kaydet</button>
@@ -1037,7 +1049,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.12.27-1';   // bump on every release
+const APP_VERSION = 'v2026.12.27-3';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -3950,7 +3962,7 @@ function renderFolders(){
 
   if(q){
     // Flat search results across every folder — simpler to scan than a tree.
-    const hits = state.drawingIndex.filter(d=>trLower(d.name).includes(q) && drawingMatchesFilters(d));
+    const hits = state.drawingIndex.filter(d=>(trLower(d.name).includes(q) || trLower((d.meta&&d.meta.kod)||'').includes(q)) && drawingMatchesFilters(d));
     if(!hits.length){ wrap.innerHTML = '<div class="empty-hint">Eşleşen antrenman bulunamadı.</div>'; return; }
     const list = document.createElement('div');
     list.className = 'drawing-list';
@@ -3994,7 +4006,7 @@ function buildDrawingItem(d, showPath){
   const pathHtml = showPath && d.folderId ? `<div style="font-size:10px;opacity:.5;">${escapeHtml(folderPath(d.folderId))}</div>` : '';
   item.innerHTML = `
     <div style="flex:1;min-width:0;">
-      <span class="name">${escapeHtml(d.name)}</span>${dayHtml}
+      ${m.kod?`<span class="lib-id-tag">${escapeHtml(m.kod)}</span>`:''}<span class="name">${escapeHtml(d.name)}</span>${dayHtml}
       ${pathHtml}
       ${tags.length?`<div class="lib-meta">${tags.join('')}</div>`:''}
     </div>
@@ -4027,6 +4039,121 @@ function switchTab(tab){
    Stored on the index entry so the list can show them without loading
    each full drawing. */
 const LIB_POSITIONS = [['stoper','Stoperler'],['bek','Bekler'],['ortasaha','Orta Sahalar'],['kanat','Kanatlar'],['forvet','Forvetler']];
+/* ---- Drill IDs ----
+   Format THEME-ACT-NNN, e.g. ATT-A1-007: theme and act are picked from lists,
+   the number is the next free one for that theme+act (editable). Stored as
+   entry.meta.kod. Two drills may never share an ID: saving is refused until
+   the clash is fixed. */
+const DRILL_THEMES = [['ATT','Hücum'],['DEF','Savunma'],['TA','Hücum Geçişi'],['TD','Savunma Geçişi'],['SP','Duran Top'],['FF','Futbol Fitness'],['PAS','Pas Drili']];
+const DRILL_ACTS = ['A1','A2','A3','A4'];
+function normalizeDrillId(s){
+  const map = {'ç':'C','Ç':'C','ğ':'G','Ğ':'G','ı':'I','İ':'I','ö':'O','Ö':'O','ş':'S','Ş':'S','ü':'U','Ü':'U'};
+  return String(s||'').trim().replace(/[çÇğĞıİöÖşŞüÜ]/g, ch=>map[ch]).toUpperCase()
+    .replace(/\s+/g,'-').replace(/[^A-Z0-9\-_.]/g,'').replace(/-+/g,'-');
+}
+function parseDrillId(kod){
+  const m = normalizeDrillId(kod).match(/^([A-Z]+)-(A[1-4])-(\d+)$/);
+  return m ? {theme:m[1], act:m[2], num:parseInt(m[3],10)} : null;
+}
+function makeDrillId(theme, act, num){ return `${theme}-${act}-${String(num).padStart(3,'0')}`; }
+function drillIdOwner(kod, exceptId){
+  const k = normalizeDrillId(kod);
+  if(!k) return null;
+  return state.drawingIndex.find(d=>d.id!==exceptId && normalizeDrillId(d.meta && d.meta.kod)===k) || null;
+}
+function nextDrillNum(theme, act, exceptId){
+  let max = 0;
+  state.drawingIndex.forEach(d=>{
+    if(d.id===exceptId) return;
+    const p = parseDrillId(d.meta && d.meta.kod);
+    if(p && p.theme===theme && p.act===act) max = Math.max(max, p.num);
+  });
+  return max+1;
+}
+function guessDrillTheme(folderId){
+  const top = trLower((folderPath(folderId)||'').split(' > ')[0]||'');
+  if(!top) return '';
+  if(top.includes('geçiş')) return top.includes('savunma') ? 'TD' : 'TA';
+  if(top.includes('hücum')) return 'ATT';
+  if(top.includes('savunma')) return 'DEF';
+  if(top.includes('duran')) return 'SP';
+  if(top.includes('fitness')) return 'FF';
+  if(top.includes('pas')) return 'PAS';
+  return '';
+}
+function guessDrillAct(folderId){
+  const m = String(folderPath(folderId)||'').match(/act\.?\s*([1-4])/i);
+  return m ? 'A'+m[1] : '';
+}
+function drillIdFieldHtml(prefix, kod){
+  const p = parseDrillId(kod);
+  const legacy = kod && !p ? normalizeDrillId(kod) : '';
+  return `<div class="drill-id-row">
+      <label>ID</label>
+      <select id="${prefix}IdTheme" title="Tema"><option value="">Tema</option>${DRILL_THEMES.map(([k,n])=>`<option value="${k}" ${p&&p.theme===k?'selected':''}>${k} · ${n}</option>`).join('')}</select>
+      <select id="${prefix}IdAct" title="Act"><option value="">Act</option>${DRILL_ACTS.map(a=>`<option value="${a}" ${p&&p.act===a?'selected':''}>${a} · Act.${a.slice(1)}</option>`).join('')}</select>
+      <input id="${prefix}IdNum" class="drill-id-num" inputmode="numeric" placeholder="No" value="${p?String(p.num).padStart(3,'0'):''}" title="Sıra numarası">
+      <button type="button" class="btn small" id="${prefix}IdSuggest" title="Klasöre göre tema ve act'i seç, sıradaki boş numarayı ver">Öner</button>
+    </div>
+    <div class="drill-id-preview" id="${prefix}IdPreview"></div>
+    ${legacy?`<div class="drill-id-legacy" id="${prefix}IdLegacy" data-kod="${escapeAttr(legacy)}">Eski ID: <b>${escapeHtml(legacy)}</b> — yeni formatta seçim yapmazsan aynen kalır.</div>`:''}
+    <div class="drill-id-warn" id="${prefix}IdWarn"></div>`;
+}
+/* Reads the composite field → {kod} or {error}. */
+function readDrillIdField(prefix){
+  const t = document.getElementById(prefix+'IdTheme').value;
+  const a = document.getElementById(prefix+'IdAct').value;
+  const nRaw = document.getElementById(prefix+'IdNum').value.trim();
+  if(!t && !a && !nRaw){
+    const lg = document.getElementById(prefix+'IdLegacy');
+    return {kod: lg ? lg.dataset.kod : ''};
+  }
+  if(!t || !a) return {error:'ID için hem Tema hem Act seç'};
+  const n = parseInt(nRaw,10);
+  if(!(n>0)) return {error:'ID için geçerli bir sıra numarası yaz'};
+  return {kod: makeDrillId(t, a, n)};
+}
+let boardKod = '';
+function setBoardKod(k){
+  boardKod = k || '';
+  const b = document.getElementById('drawingIdBtn');
+  if(b){ b.textContent = boardKod ? boardKod : 'ID —'; b.classList.toggle('has-id', !!boardKod); b.classList.remove('id-clash'); }
+}
+function wireDrillIdInput(prefix, getExceptId, getFolderId){
+  const tSel = document.getElementById(prefix+'IdTheme'), aSel = document.getElementById(prefix+'IdAct');
+  const num = document.getElementById(prefix+'IdNum'), prev = document.getElementById(prefix+'IdPreview'), warn = document.getElementById(prefix+'IdWarn');
+  let autoNum = num.value;   // last number we filled in ourselves
+  const check = ()=>{
+    const r = readDrillIdField(prefix);
+    const owner = r.kod ? drillIdOwner(r.kod, getExceptId()) : null;
+    prev.textContent = r.kod ? r.kod : '';
+    [tSel,aSel,num].forEach(el=>el.classList.toggle('id-clash', !!owner));
+    warn.textContent = owner ? `⚠ Bu ID zaten kullanılıyor: “${owner.name||'adsız'}”` : '';
+    return !owner;
+  };
+  const refill = ()=>{
+    if(tSel.value && aSel.value && (!num.value || num.value===autoNum)){
+      autoNum = String(nextDrillNum(tSel.value, aSel.value, getExceptId())).padStart(3,'0');
+      num.value = autoNum;
+    }
+    check();
+  };
+  tSel.addEventListener('change', refill);
+  aSel.addEventListener('change', refill);
+  num.addEventListener('input', ()=>{ num.value = num.value.replace(/\D/g,'').slice(0,4); check(); });
+  num.addEventListener('blur', ()=>{ if(num.value) num.value = String(parseInt(num.value,10)).padStart(3,'0'); check(); });
+  document.getElementById(prefix+'IdSuggest').addEventListener('click', ()=>{
+    const f = getFolderId();
+    if(!tSel.value) tSel.value = guessDrillTheme(f);
+    if(!aSel.value) aSel.value = guessDrillAct(f);
+    if(!tSel.value || !aSel.value){ check(); toast('Klasörden tahmin edilemedi — Tema ve Act seç'); return; }
+    autoNum = String(nextDrillNum(tSel.value, aSel.value, getExceptId())).padStart(3,'0');
+    num.value = autoNum;
+    check();
+  });
+  check();
+  return check;
+}
 function openLibraryItemModal(id){
   const entry = state.drawingIndex.find(d=>d.id===id);
   if(!entry) return;
@@ -4036,7 +4163,8 @@ function openLibraryItemModal(id){
     `<button type="button" class="lib-day-btn${days.includes(pat)?' on':''}" data-day="${pat}">${formatPhysicalTheme(pat)}</button>`
   ).join('');
   openModal(entry.name || 'Antrenman', `
-    <div class="lib-sec-title" style="margin-top:0;">Uygun Gün (CDEF)</div>
+    ${drillIdFieldHtml('lib', m.kod)}
+    <div class="lib-sec-title">Uygun Gün (CDEF)</div>
     <div style="font-size:11px;color:#6b6f63;margin-bottom:6px;">En fazla iki gün seçebilirsin.</div>
     <div class="lib-day-row" id="libDayRow">${dayBtns}</div>
 
@@ -4081,7 +4209,13 @@ function openLibraryItemModal(id){
 
     <button class="btn primary" id="libOpenBoardBtn" style="width:100%;margin-top:14px;">⤢ Taktik Tahtasında Aç</button>
   `, async ()=>{
+    const rid = readDrillIdField('lib');
+    if(rid.error){ toast(rid.error); return false; }
+    const kod = rid.kod;
+    const clash = drillIdOwner(kod, entry.id);
+    if(clash){ toast(`Bu ID zaten “${clash.name||'adsız'}” antrenmanında var — kaydedilmedi`); return false; }
     entry.meta = Object.assign({}, entry.meta, {
+      kod,
       days: Array.from(document.querySelectorAll('#libDayRow .lib-day-btn.on')).map(b=>b.dataset.day),
       video: document.getElementById('libVideo').value.trim(),
       videoFile: pendingVideo.data !== undefined ? pendingVideo.data : (m.videoFile||''),
@@ -4108,6 +4242,7 @@ function openLibraryItemModal(id){
   }, true);
 
   // Day picker: max two selections, clicking a third replaces the oldest.
+  wireDrillIdInput('lib', ()=>entry.id, ()=>entry.folderId);
   const dayRow = document.getElementById('libDayRow');
   dayRow.querySelectorAll('.lib-day-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
@@ -4303,6 +4438,7 @@ function openSaveAsModal(){
     </div>
     <label style="display:block;font-size:11px;color:#6b6f63;margin-bottom:4px;">Yeni Çizim Adı</label>
     <input id="saName" value="${escapeAttr(suggested)}" placeholder="Çizim adı">
+    <div style="margin-top:10px;">${drillIdFieldHtml('sa', (()=>{ const s = state.drawingIndex.find(x=>x.id===d.id); const p = parseDrillId(s && s.meta && s.meta.kod); return p ? makeDrillId(p.theme, p.act, nextDrillNum(p.theme, p.act, null)) : ''; })())}</div>
     <label style="display:block;font-size:11px;color:#6b6f63;margin:10px 0 4px;">Klasör</label>
     <select id="saFolder"></select>
     <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);margin-top:12px;">
@@ -4310,7 +4446,12 @@ function openSaveAsModal(){
     </label>
   `, async ()=>{
     const name = document.getElementById('saName').value.trim();
-    if(!name){ toast('Önce bir çizim adı yaz'); return; }
+    if(!name){ toast('Önce bir çizim adı yaz'); return false; }
+    const saR = readDrillIdField('sa');
+    if(saR.error){ toast(saR.error); return false; }
+    const saKod = saR.kod;
+    const saClash = drillIdOwner(saKod, null);
+    if(saClash){ toast(`Bu ID zaten “${saClash.name||'adsız'}” antrenmanında var — kaydedilmedi`); return false; }
 
     const copy = JSON.parse(JSON.stringify(d));
     copy.id = uid();
@@ -4322,6 +4463,7 @@ function openSaveAsModal(){
     const src = state.drawingIndex.find(x=>x.id===d.id);
     const meta = (document.getElementById('saKeepMeta').checked && src && src.meta)
       ? JSON.parse(JSON.stringify(src.meta)) : {};
+    meta.kod = saKod;   // never inherit the original's ID
     state.drawingIndex = state.drawingIndex.concat([{
       id: copy.id, name, folderId: copy.folderId, meta, updatedAt: Date.now()
     }]);
@@ -4336,6 +4478,7 @@ function openSaveAsModal(){
 
   // Reuse the toolbar's folder list, pre-selected to the current folder.
   const sel = document.getElementById('saFolder');
+  setTimeout(()=>wireDrillIdInput('sa', ()=>null, ()=>sel.value || d.folderId || ''), 0);
   sel.innerHTML = '<option value="">— Klasörsüz —</option>' +
     flattenFolderTree().map(f=>`<option value="${f.id}" ${f.id===(d.folderId||'')?'selected':''}>${escapeHtml(folderPath(f.id))}</option>`).join('');
 }
@@ -4728,6 +4871,7 @@ function refreshPitchVisual(){
   buildOverlayDef(d.overlay, d.pitchColor==='white');
   applyPitchType(d.pitchType);
   document.getElementById('drawingNameInput').value = d.name || '';
+  { const e = state.drawingIndex.find(x=>x.id===d.id); setBoardKod((e && e.meta && e.meta.kod) || ''); }
   const tsSel = document.getElementById('tokenStyleSelect');
   if(tsSel) tsSel.value = d.tokenStyle || 'full';
   const sizeSlider = document.getElementById('tokenSizeSlider');
@@ -6454,7 +6598,7 @@ function openModal(title, bodyHtml, onOk, wide, onCancel){
   const okBtn = document.getElementById('modalOk');
   const newOk = okBtn.cloneNode(true);
   okBtn.parentNode.replaceChild(newOk, okBtn);
-  newOk.addEventListener('click', async ()=>{ await onOk(); closeModal(); });
+  newOk.addEventListener('click', async ()=>{ const r = await onOk(); if(r===false) return; closeModal(); });
   const cancelBtn = document.getElementById('modalCancel');
   if(cancelBtn){
     const newCancel = cancelBtn.cloneNode(true);
@@ -6887,19 +7031,37 @@ function bindEvents(){
   document.getElementById('saveDrawingBtn').addEventListener('click', async ()=>{
     const name = document.getElementById('drawingNameInput').value.trim();
     if(!name){ toast('Önce bir çizim adı yaz'); return; }
+    const kod = boardKod;
+    const clash = drillIdOwner(kod, state.currentDrawing.id);
+    if(clash){ document.getElementById('drawingIdBtn').classList.add('id-clash'); toast(`⚠ Bu ID zaten “${clash.name||'adsız'}” antrenmanında var — kaydedilmedi`); return; }
     state.currentDrawing.name = name;
     await storeSet('drawing:'+state.currentDrawing.id, state.currentDrawing);
     const prev = state.drawingIndex.find(d=>d.id===state.currentDrawing.id);
     const idx = state.drawingIndex.filter(d=>d.id!==state.currentDrawing.id);
     // Carry the library metadata across a re-save so editing the drawing
     // never wipes the recorded parameters/distances/video.
-    idx.push({id:state.currentDrawing.id, name, folderId:state.currentDrawing.folderId||'', meta:(prev&&prev.meta)||{}, updatedAt:Date.now()});
+    idx.push({id:state.currentDrawing.id, name, folderId:state.currentDrawing.folderId||'', meta:Object.assign({}, (prev&&prev.meta)||{}, {kod}), updatedAt:Date.now()});
     state.drawingIndex = idx;
     await storeSet('drawing-index', state.drawingIndex);
     renderFolders(); renderSections(); renderFolderSelect();
     toast('Çizim kaydedildi ✓');
   });
   document.getElementById('saveAsDrawingBtn').addEventListener('click', openSaveAsModal);
+  document.getElementById('drawingIdBtn').addEventListener('click', ()=>{
+    const d = state.currentDrawing;
+    openModal('Antrenman ID', `
+      <div style="font-size:11px;color:#6b6f63;margin-bottom:8px;">Tema – Act – Sıra numarası. ID, “Kaydet”e bastığında çizimle birlikte kaydedilir.</div>
+      ${drillIdFieldHtml('bd', boardKod)}
+    `, async ()=>{
+      const r = readDrillIdField('bd');
+      if(r.error){ toast(r.error); return false; }
+      const o = drillIdOwner(r.kod, d.id);
+      if(o){ toast(`Bu ID zaten “${o.name||'adsız'}” antrenmanında var`); return false; }
+      setBoardKod(r.kod);
+      if(state.drawingIndex.some(x=>x.id===d.id)) toast('ID ayarlandı — kalıcı olması için “Kaydet”e bas');
+    });
+    wireDrillIdInput('bd', ()=>d.id, ()=>document.getElementById('drawingFolderSelect').value || d.folderId || '');
+  });
   document.getElementById('loadDrawingBtn').addEventListener('click', openDrawingPickerModal);
   document.getElementById('swapTeamBtn').addEventListener('click', openSwapTeamModal);
   document.getElementById('librarySearch').addEventListener('input', e=>{
