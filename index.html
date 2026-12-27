@@ -970,6 +970,7 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
       <option value="arrow">Ok Ucu</option>
       <option value="none">Düz Uç</option>
     </select>
+    <label style="display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;color:var(--ink);"><input type="checkbox" id="deWavy"> Dribbling (dalgalı)</label>
   </div>
   <div id="drawEditShapeFields" style="display:none;">
     <label style="display:block;font-size:10px;color:#6b6f63;margin:8px 0 3px;">Dolgu</label>
@@ -1036,7 +1037,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.12.16-1';   // bump on every release
+const APP_VERSION = 'v2026.12.27-1';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -5073,7 +5074,46 @@ function removeShape(sid){
   state.currentDrawing.shapes = state.currentDrawing.shapes.filter(s=>s.id!==sid);
   renderBoard();
 }
+/* Dribbling arrow (coaching notation): a wavy line that ends in a short
+   straight run, so the arrowhead points cleanly along the direction of
+   travel. Works on straight and curved (quadratic) arrows: the wave is laid
+   along the path's normal, with a fixed wavelength regardless of length. */
+function wavyArrowPathD(a){
+  const p0 = a.points[0], p1 = a.points[1], q = a.curve;
+  const P = t => q ? { x:(1-t)*(1-t)*p0.x + 2*(1-t)*t*q.x + t*t*p1.x, y:(1-t)*(1-t)*p0.y + 2*(1-t)*t*q.y + t*t*p1.y }
+                   : { x:p0.x + (p1.x-p0.x)*t, y:p0.y + (p1.y-p0.y)*t };
+  // sample the path and measure it
+  const N = 120, pts = [P(0)], len = [0];
+  for(let i=1;i<=N;i++){ const pt = P(i/N); pts.push(pt); len.push(len[i-1] + Math.hypot(pt.x-pts[i-1].x, pt.y-pts[i-1].y)); }
+  const L = len[N];
+  if(L < 4) return `M ${p0.x},${p0.y} L ${p1.x},${p1.y}`;
+  const w = a.width || 3.5;
+  const lambda = Math.max(16, w*5);            // wavelength
+  const amp = Math.max(4.5, w*1.5);            // amplitude
+  const tail = Math.min(L*0.35, lambda*0.9);   // straight run before the tip
+  const waveL = L - tail;
+  const cycles = Math.max(1, Math.round(waveL / lambda));
+  const lam = waveL / cycles;                  // whole cycles → wave returns to the line
+  const at = s => {                            // point + unit normal at arc length s
+    let i = 1; while(i<N && len[i] < s) i++;
+    const seg = len[i]-len[i-1] || 1, f = (s-len[i-1])/seg;
+    const x = pts[i-1].x + (pts[i].x-pts[i-1].x)*f, y = pts[i-1].y + (pts[i].y-pts[i-1].y)*f;
+    const dx = pts[i].x-pts[i-1].x, dy = pts[i].y-pts[i-1].y, dl = Math.hypot(dx,dy) || 1;
+    return { x, y, nx:-dy/dl, ny:dx/dl };
+  };
+  const step = Math.max(1.5, lam/14);
+  let d = `M ${p0.x.toFixed(1)},${p0.y.toFixed(1)}`;
+  for(let s=step; s<waveL; s+=step){
+    const o = at(s), off = amp*Math.sin(2*Math.PI*s/lam);
+    d += ` L ${(o.x+o.nx*off).toFixed(1)},${(o.y+o.ny*off).toFixed(1)}`;
+  }
+  const e = at(waveL); d += ` L ${e.x.toFixed(1)},${e.y.toFixed(1)}`;
+  for(let s=waveL+step; s<L; s+=step*2){ const o = at(s); d += ` L ${o.x.toFixed(1)},${o.y.toFixed(1)}`; }
+  d += ` L ${p1.x},${p1.y}`;
+  return d;
+}
 function arrowPathD(a){
+  if(a.wavy) return wavyArrowPathD(a);
   if(a.curve){
     return `M ${a.points[0].x},${a.points[0].y} Q ${a.curve.x},${a.curve.y} ${a.points[1].x},${a.points[1].y}`;
   }
@@ -5476,6 +5516,7 @@ function bindPitchEvents(){
         return;
       }
       tempArrow = { id:uid(), points:[p,p], color: state.drawColor, dashed: state.dashed, width: state.lineWidth, tip: state.lineTip };
+      if(state.lineShape==='wavy') tempArrow.wavy = true;
       return;
     }
     if(state.tool==='shape'){
@@ -5759,6 +5800,7 @@ function openDrawEditPopup(kind, id, x, y){
 
   if(kind==='arrow'){
     document.getElementById('deTip').value = obj.tip||'arrow';
+    document.getElementById('deWavy').checked = !!obj.wavy;
   } else {
     document.getElementById('deFill').value = obj.fill||'hollow';
     const opWrap = document.getElementById('deOpacityWrap');
@@ -5860,6 +5902,7 @@ function openDrawSettingsModal(){
     <select id="dsLineShape">
       <option value="straight" ${state.lineShape==='straight'?'selected':''}>Düz</option>
       <option value="curved" ${state.lineShape==='curved'?'selected':''}>Eğimli</option>
+      <option value="wavy" ${state.lineShape==='wavy'?'selected':''}>Dribbling (dalgalı)</option>
     </select>
     <label style="display:flex;align-items:center;gap:6px;margin:10px 0 2px;font-size:12px;color:var(--ink);">
       <input type="checkbox" id="dsSnapStraight" ${state.snapStraight?'checked':''}> Düz Çizgi Kilidi
@@ -6540,6 +6583,11 @@ function bindEvents(){
     if(!drawEditTarget) return;
     const obj = drawEditTarget.kind==='arrow' ? findArrow(drawEditTarget.id) : findShapeObj(drawEditTarget.id);
     if(obj){ obj.width = parseFloat(e.target.value); renderBoard(); }
+  });
+  document.getElementById('deWavy').addEventListener('change', e=>{
+    if(!drawEditTarget || drawEditTarget.kind!=='arrow') return;
+    const obj = findArrow(drawEditTarget.id);
+    if(obj){ pushUndo(); if(e.target.checked) obj.wavy = true; else delete obj.wavy; renderBoard(); }
   });
   document.getElementById('deTip').addEventListener('change', e=>{
     if(!drawEditTarget || drawEditTarget.kind!=='arrow') return;
