@@ -214,7 +214,8 @@ input,select,textarea{font-family:'Work Sans',sans-serif;}
 .pp-section-notes-label{font-family:'JetBrains Mono';font-size:8px;text-transform:uppercase;color:#5c6057;margin:2px 0 2px;flex-shrink:0;}
 .pp-section-notes{display:block;width:100%;border:1px solid #e4e0d2;border-radius:3px;padding:3px 5px;font-size:9.5px;line-height:1.25;color:#1a1a1a;background:#ffffff;resize:none;font-family:'Work Sans',sans-serif;box-sizing:border-box;flex:1;min-height:0;overflow:hidden;}
 .pp-drawing-row{margin-top:5px;display:flex;align-items:center;gap:6px;font-size:11px;color:#8a8f80;flex-shrink:0;}
-.pp-drawing-row select{font-size:11px;border:1px solid #e4e0d2;border-radius:4px;padding:3px 5px;flex:1;background:#ffffff;color:#1a1a1a;}
+.pp-snap-tag{white-space:nowrap;color:#12522f;font-weight:600;}
+.pp-drawing-row select{min-width:0;font-size:11px;border:1px solid #e4e0d2;border-radius:4px;padding:3px 5px;flex:1;background:#ffffff;color:#1a1a1a;}
 /* Keep the A4 sheet light regardless of the OS dark-mode setting, which
    would otherwise repaint form controls with dark browser defaults. */
 .a4-page{color-scheme:light;}
@@ -1049,7 +1050,7 @@ function toast(msg){
   toast._t=setTimeout(()=>t.classList.remove('show'),2200);
 }
 
-const APP_VERSION = 'v2026.12.27-4';   // bump on every release
+const APP_VERSION = 'v2026.12.28-1';   // bump on every release
 const LS_PREFIX = 'mgspanel:';
 function hasCloudStorage(){
   return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function' && typeof window.storage.get === 'function';
@@ -1067,7 +1068,129 @@ async function storeGet(key, fallback){
   }catch(e){}
   return fallback;
 }
+/* ================= Frozen copies for the archive =================
+   A daily sheet only LINKS to a drawing (drawingId) and reads names/colours
+   from the live squad, so editing either used to rewrite every past sheet.
+   Now, just before a drawing or the squad is changed, the OLD version is kept
+   as a separate record and the past sheets that relied on it are pointed at it:
+     snapd:<hash>  an old drawing      ← section.drawingSnap
+     snapr:<hash>  an old squad+teams  ← program.rosterSnap
+   Copies are named by content, so identical versions are stored once, and
+   nothing is written until something really changes. Today's and upcoming
+   sheets stay live. Skipped while a cloud copy or a backup is being loaded. */
+const SNAP = { off:false, mem:{} };
+function snapHash(s){
+  let a=0xdeadbeef, b=0x41c6ce57;
+  for(let i=0;i<s.length;i++){ const ch=s.charCodeAt(i); a=Math.imul(a^ch,2654435761); b=Math.imul(b^ch,1597334677); }
+  a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);
+  b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);
+  return (4294967296*(2097151&b)+(a>>>0)).toString(36);
+}
+function drawingLook(d){ const o = Object.assign({}, d); delete o.name; delete o.folderId; return JSON.stringify(o); }
+function rosterLook(roster, teams){
+  return { roster:(roster||[]).map(p=>({id:p.id,name:p.name,number:p.number,mevki:p.mevki,teamId:p.teamId})),
+           teams:(teams||[]).map(t=>({id:t.id,name:t.name,color:t.color,gkColor:t.gkColor,numberColor:t.numberColor,nameColor:t.nameColor,borderColor:t.borderColor})) };
+}
+async function snapStore(prefix, obj){
+  const key = prefix + snapHash(JSON.stringify(obj));
+  if(await storeGet(key, null) === null && !(await storeSet(key, obj, true))) return null;
+  if(prefix==='snapr:') SNAP.mem[key] = obj;
+  return key;
+}
+/* Applies change(program) → bool to every stored sheet matching pick(key,program),
+   and to the one open on screen, so a later autosave can't undo it. */
+async function patchPrograms(pick, change){
+  let ok = true;
+  for(const k of collectBackupKeys().filter(x=>x.startsWith('program:'))){
+    const prog = await storeGet(k, null);
+    if(prog && prog.date && pick(k, prog) && change(prog)) ok = (await storeSet(k, prog, true)) && ok;
+  }
+  if(state.program && state.program.date && pick(programKey(), state.program)) change(state.program);
+  return ok;
+}
+const isPastSheet = (k, prog)=> prog.date < todayLocalStr();
+const usesLiveDrawing = (prog, id)=> (prog.sections||[]).some(s=>s.drawingId===id && !s.drawingSnap);
+async function freezeDrawing(id, oldDrawing, pick){
+  let used = false;
+  await patchPrograms(pick, prog=>{ if(usesLiveDrawing(prog,id)) used = true; return false; });
+  if(!used) return true;
+  const key = await snapStore('snapd:', oldDrawing);
+  if(!key) return false;
+  return patchPrograms(pick, prog=>{
+    let hit = false;
+    (prog.sections||[]).forEach(s=>{ if(s.drawingId===id && !s.drawingSnap){ s.drawingSnap = key; hit = true; } });
+    return hit;
+  });
+}
+async function freezeRoster(){
+  const old = rosterLook(await storeGet('roster', []), await storeGet('teams', []));
+  if(!old.roster.length) return true;
+  let used = false;
+  await patchPrograms(isPastSheet, prog=>{ if(!prog.rosterSnap) used = true; return false; });
+  if(!used) return true;
+  const key = await snapStore('snapr:', old);
+  if(!key) return false;
+  return patchPrograms(isPastSheet, prog=>{ if(prog.rosterSnap) return false; prog.rosterSnap = key; return true; });
+}
+/* Runs before every write/delete; val===undefined means the record is deleted. */
+async function snapBeforeChange(key, val){
+  if(SNAP.off || SYNC.applying) return;
+  let ok = true;
+  try{
+    if(key.startsWith('drawing:')){
+      const old = await storeGet(key, null);
+      if(old && (val===undefined || drawingLook(old)!==drawingLook(val))){
+        const upTo = todayLocalStr();
+        ok = await freezeDrawing(key.slice(8), old, val===undefined ? (k,p)=>p.date<=upTo : isPastSheet);
+      }
+    } else if(key==='roster' || key==='teams'){
+      const old = await storeGet(key, []);
+      const f = v=>JSON.stringify(key==='roster' ? rosterLook(v,[]) : rosterLook([],v));
+      if(f(old)!==f(val)) ok = await freezeRoster();
+    }
+  }catch(e){ console.error('arşiv kopyası alınamadı', e); ok = false; }
+  if(!ok) toast('⚠ Eski günlerin kopyası saklanamadı — tarayıcı depolaması dolu olabilir');
+}
+/* Runs fn with the squad as it was when the sheet was frozen. fn must be synchronous. */
+function withRosterSnap(key, fn){
+  const s = key && SNAP.mem[key];
+  if(!s) return fn();
+  const r = state.roster, t = state.teams;
+  state.roster = s.roster; state.teams = s.teams;
+  try{ return fn(); } finally { state.roster = r; state.teams = t; }
+}
+async function preloadRosterSnaps(){
+  for(const k of collectBackupKeys()) if(k.startsWith('snapr:')){ const v = await storeGet(k, null); if(v) SNAP.mem[k] = v; }
+}
+function sheetLabel(prog){
+  const d = new Date(prog.date+'T00:00:00');
+  return `${pad2(d.getDate())} ${MONTHS_TR[d.getMonth()]} ${WEEKDAYS_TR[d.getDay()]}` + (prog.session==='pm' ? ' · Akşam' : (isDoubleDay(prog.date) ? ' · Sabah' : '')) + (prog.date===todayLocalStr() ? ' (bugün)' : '');
+}
+/* Before re-saving a drawing: past sheets are always protected. If today's
+   sheet, or more than one upcoming sheet, uses it, ask which should follow
+   the change. Resolves true to go on saving, false if cancelled/failed. */
+async function protectSheetsBeforeSave(d){
+  const old = await storeGet('drawing:'+d.id, null);
+  if(!old || drawingLook(old)===drawingLook(d)) return true;
+  const today = todayLocalStr(), live = new Map();
+  await patchPrograms((k,p)=>p.date>=today, prog=>{ if(usesLiveDrawing(prog,d.id)) live.set(programKey(prog), prog); return false; });
+  const list = Array.from(live.entries()).sort((a,b)=> a[0]<b[0]?-1:1);
+  let keep = [];
+  if(list.length>1 || (list.length && list[0][1].date===today)){
+    keep = await new Promise(resolve=>{
+      openModal('Bu çizim hangi günlerde değişsin?', `
+        <div style="font-size:12px;color:#6b6f63;line-height:1.5;margin-bottom:8px;">Bu çizim aşağıdaki programlarda da kullanılıyor. İşaretli günler yeni haline güncellenir, işaretini kaldırdıkların eski haliyle kalır. Geçmiş günler hiç değişmez.</div>
+        ${list.map(([k,p])=>`<label style="display:flex;align-items:center;gap:8px;padding:7px 2px;font-size:13px;border-bottom:1px solid #eee;"><input type="checkbox" class="snapDay" value="${k}" checked style="width:auto;margin:0;"> ${escapeHtml(sheetLabel(p))}</label>`).join('')}
+      `, async ()=>{ resolve(Array.from(document.querySelectorAll('.snapDay:not(:checked)')).map(x=>x.value)); }, false, ()=>resolve(null));
+    });
+    if(!keep){ toast('Çizim kaydedilmedi'); return false; }
+  }
+  const ok = await freezeDrawing(d.id, old, (k,p)=> isPastSheet(k,p) || keep.includes(k));
+  if(!ok) toast('⚠ Eski günlerin kopyası saklanamadı, çizim kaydedilmedi — tarayıcı depolaması dolu olabilir');
+  return ok;
+}
 async function storeSet(key, val, silent){
+  await snapBeforeChange(key, val);
   const payload = JSON.stringify(val);
   if(hasCloudStorage()){
     for(let attempt=0; attempt<3; attempt++){
@@ -1093,6 +1216,7 @@ async function storeSet(key, val, silent){
   }
 }
 async function storeDelete(key){
+  await snapBeforeChange(key);
   if(hasCloudStorage()){
     try{ await window.storage.delete(key,false); }catch(e){}
   }
@@ -2421,6 +2545,7 @@ async function init(){
     await storeSet('seasonBrand', state.seasonBrand);
   }
 
+  await preloadRosterSnaps();
   await loadProgramFor(state.program.date, 'am');
 
   newDrawing(false);
@@ -2577,7 +2702,8 @@ function reconcileSectionsWithCalendar(){
       toplar: m.toplar||'',
       skor: m.skor||'',
       notlar: m.notlar||'',
-      drawingId: m.drawingId||''
+      drawingId: m.drawingId||'',
+      ...(m.drawingSnap ? {drawingSnap: m.drawingSnap} : {})
     };
   });
   return true;
@@ -2682,7 +2808,7 @@ function renderRosterPrint(){
   const wrap = document.getElementById('rosterPrintWrap');
   if(!wrap) return;
   const status = state.program.dayStatus||{};
-  const groups = rosterPrintGroups();
+  const groups = withRosterSnap(state.program.rosterSnap, rosterPrintGroups);
 
   const countEl = document.getElementById('ppRosterCount');
   if(countEl){
@@ -2823,7 +2949,9 @@ async function loadProgramFor(date, session){
 
 function autosaveProgram(){
   const sess = state.program.session==='pm' ? 'pm' : 'am';
-  debouncedSave(programKey(), ()=>state.program, 800);
+  // If another day is opened before the timer fires, still save THIS sheet.
+  const key = programKey(), prog = state.program;
+  debouncedSave(key, ()=> programKey()===key ? state.program : prog, 800);
   const known = state.programIndex.some(p=>p.date===state.program.date && (p.session||'am')===sess);
   if(!known){
     state.programIndex = state.programIndex.concat([{date:state.program.date, session:sess, taktikselTema:state.program.taktikselTema}]);
@@ -2862,12 +2990,14 @@ function renderSections(){
       </div>
       <div class="pp-drawing-row pp-no-print">
         <span>Bağlı Çizim:</span>
-        <select data-i="${i}" data-f="drawingId">${drawingOptionsHtml(s.drawingId)}</select>
+        <select data-i="${i}" data-f="drawingId">${drawingOptionsHtml(s.drawingId)}${s.drawingSnap && !state.drawingIndex.some(d=>d.id===s.drawingId) ? `<option value="${s.drawingId}" selected>(kütüphaneden silinmiş çizim)</option>` : ''}</select>
+        ${s.drawingSnap ? `<span class="pp-snap-tag" title="Bu kağıtta çizimin o günkü hali saklı. Çizimi değiştirsen de burası değişmez.">🔒 O günkü hali</span>${state.drawingIndex.some(d=>d.id===s.drawingId) ? `<button type="button" class="btn small" data-unsnap="${i}" title="Bu kağıtta çizimin şimdiki halini göster">🔄 Güncel hali</button>` : ''}`
+          : (s.drawingId ? `<button type="button" class="btn small" data-snap="${i}" title="Çizimin şu anki halini bu kağıda sabitle; çizim sonradan değişse de bu kağıt değişmez">🔒 Sabitle</button>` : '')}
         ${s.drawingId ? `<button type="button" class="btn small" data-pullnotes="${i}" title="Bu drilin kayıtlı bilgilerini (Alan, Süre, Dinlenme, Toplar, Skor, Anahtar Faktörler) buraya getir — dolu olanlar buradakinin yerine geçer">📝 Bilgileri getir</button>` : ''}
       </div>
     `;
     (i<2 ? wrap1 : wrap2).appendChild(card);
-    if(s.drawingId) loadSectionDrawingPreview(i, s.drawingId);
+    if(s.drawingId) loadSectionDrawingPreview(i, s.drawingId, s.drawingSnap);
   });
   requestAnimationFrame(fitSectionNotes);
   [wrap1, wrap2].forEach(wrap=>{
@@ -2893,6 +3023,19 @@ function renderSections(){
         });
       }
     });
+    wrap.querySelectorAll('[data-snap]').forEach(btn=>btn.addEventListener('click', async ()=>{
+      const sec = state.program.sections[+btn.dataset.snap];
+      const d = await storeGet('drawing:'+sec.drawingId, null);
+      const key = d && await snapStore('snapd:', d);
+      if(!key){ toast('Çizim sabitlenemedi'); return; }
+      sec.drawingSnap = key; renderSections(); autosaveProgram();
+      toast('Çizim bu kağıda sabitlendi 🔒');
+    }));
+    wrap.querySelectorAll('[data-unsnap]').forEach(btn=>btn.addEventListener('click', ()=>{
+      delete state.program.sections[+btn.dataset.unsnap].drawingSnap;
+      renderSections(); autosaveProgram();
+      toast('Çizimin güncel hali getirildi');
+    }));
     wrap.querySelectorAll('[data-pullnotes]').forEach(btn=>{
       btn.addEventListener('click', ()=>{
         const i = +btn.dataset.pullnotes;
@@ -3098,8 +3241,9 @@ function computeDrawingCropBox(d, pitchType){
   // one axis, which is the honest cost of a ratio mismatch.
   return {x:minX, y:minY, w:maxX-minX, h:maxY-minY};
 }
-async function buildDrawingPreviewMarkup(drawingId){
-  const d = await storeGet('drawing:'+drawingId, null);
+async function buildDrawingPreviewMarkup(drawingId, snapKey){
+  const rosterKey = state.program.rosterSnap;
+  const d = (snapKey && await storeGet(snapKey, null)) || await storeGet('drawing:'+drawingId, null);
   if(!d) return null;
   const pitchType = d.pitchType || 'full-h';
   const cropBox = computeDrawingCropBox(d, pitchType);
@@ -3108,11 +3252,11 @@ async function buildDrawingPreviewMarkup(drawingId){
   const vb = `${box.x} ${box.y} ${box.w} ${box.h}`;
   const pitchAndOverlay = pitchLayerMarkup(pitchType, d.pitchColor||'green', d.overlay||'none');
   const eqMarkup = (d.equipment||[]).map(eq=>`<g transform="translate(${eq.x},${eq.y}) rotate(${eq.rotation||0}) scale(${eq.scale||1})">${equipmentGroupSvg(eq.type, eq.color, 1, eq.id)}</g>`).join('');
-  const PFX = 'pv'+String(drawingId).replace(/[^a-zA-Z0-9]/g,'')+'-';
+  const PFX = 'pv'+String(snapKey||drawingId).replace(/[^a-zA-Z0-9]/g,'')+'-';
   const arrowMk = (d.arrows||[]).map(a=>arrowMarkup(a, PFX)).join('');
   const shapeMk = (d.shapes||[]).map(s=>shapeMarkup(s, PFX)).join('');
   const positions = d.positions || {};
-  const tokenMk = (d.playerIds||[]).map(pid=>tokenMarkup(pid, positions[pid]||{x:350,y:225}, d.bibs, (d.tokenScale != null ? d.tokenScale : 1), d.tokenStyle||'full')).join('');
+  const tokenMk = withRosterSnap(rosterKey, ()=>(d.playerIds||[]).map(pid=>tokenMarkup(pid, positions[pid]||{x:350,y:225}, d.bibs, (d.tokenScale != null ? d.tokenScale : 1), d.tokenStyle||'full')).join(''));
   const textMk = (d.texts||[]).map(t=>textMarkup(t)).join('');
 
   // Self-contained defs: one arrowhead per arrow colour, plus any hatch
@@ -3140,14 +3284,14 @@ async function buildDrawingPreviewMarkup(drawingId){
     <g>${textMk}</g>
   </svg>`;
 }
-async function loadSectionDrawingPreview(i, drawingId){
+async function loadSectionDrawingPreview(i, drawingId, snapKey){
   const el = document.getElementById('secDrawingCanvas'+i);
   if(!el) return;
   el.innerHTML = '<div class="empty-hint" style="text-align:center;padding:10px 0;">Çizim yükleniyor…</div>';
 
   let svg = null, errText = '';
   try{
-    svg = await buildDrawingPreviewMarkup(drawingId);
+    svg = await buildDrawingPreviewMarkup(drawingId, snapKey);
   }catch(err){
     // Surface the real reason instead of a blank box, so a broken drawing
     // record can be identified rather than looking like "nothing loaded".
@@ -3184,6 +3328,7 @@ function drillSectionValues(drawingId){
 }
 function setSectionDrawing(i, drawingId){
   const sec = state.program.sections[i];
+  if(sec) delete sec.drawingSnap;   // a newly picked drawing starts live
   if(sec && drawingId){
     // Copy the drill's saved values across — but only into EMPTY fields, so
     // nothing the coach (or the calendar) already put on this sheet is lost.
@@ -3207,10 +3352,13 @@ function openRosterTeamSelectModal(){
   </label>`).join('');
   openModal('Kadroya Dahil Edilecek Takımlar', `
     <div style="font-size:11px;color:#6b6f63;margin-bottom:8px;">Antrenman kağıdının kadro bölümünde Taktik Tahtası'ndaki hangi takımların oyuncuları görünsün? Hiçbiri seçilmezse tüm takımlar gösterilir.</div>
+    ${state.program.rosterSnap ? `<label class="camp-toggle"><input type="checkbox" id="rtsLive"> 🔒 Bu kağıtta o günkü kadro saklı. Şimdiki kadroyla değiştir</label>` : ''}
     ${rows || '<div class="empty-hint">Henüz Taktik Tahtası → Kadro → Takımlar bölümünde takım eklenmemiş.</div>'}
   `, async ()=>{
     const checked = Array.from(document.querySelectorAll('.rtsChk:checked')).map(c=>c.value);
     state.program.rosterTeamIds = checked;
+    const rl = document.getElementById('rtsLive');
+    if(rl && rl.checked){ delete state.program.rosterSnap; renderSections(); }
     renderRosterPrint();
     autosaveProgram();
     toast('Kadro seçimi güncellendi ✓');
@@ -6282,6 +6430,7 @@ async function importBackup(file, mode){
   const data = payload && payload.data;
   if(!data || typeof data !== 'object'){ toast('Bu dosya bir panel yedeği değil'); return; }
 
+  SNAP.off = true;   // records are being restored as they were; page reloads afterwards
   if(mode === 'replace'){
     // Clear existing records first so deleted items don't come back.
     try{
@@ -6894,6 +7043,10 @@ function bindEvents(){
     const past = await storeGet(programKey({date, session:sess}), null);
     if(past){
       state.program = {...JSON.parse(JSON.stringify(past)), date: state.program.date, session: state.program.session, dayStatus:{}};
+      // The new day uses today's squad and the drawings' current versions
+      // (a drawing since deleted keeps its stored copy).
+      delete state.program.rosterSnap;
+      (state.program.sections||[]).forEach(s=>{ if(s.drawingSnap && state.drawingIndex.some(d=>d.id===s.drawingId)) delete s.drawingSnap; });
       renderProgramMeta(); renderSections();
       toast('Geçmiş program şablon olarak yüklendi');
     }
@@ -7035,6 +7188,7 @@ function bindEvents(){
     const kod = boardKod;
     const clash = drillIdOwner(kod, state.currentDrawing.id);
     if(clash){ document.getElementById('drawingIdBtn').classList.add('id-clash'); toast(`⚠ Bu ID zaten “${clash.name||'adsız'}” antrenmanında var — kaydedilmedi`); return; }
+    if(!(await protectSheetsBeforeSave(state.currentDrawing))) return;
     state.currentDrawing.name = name;
     await storeSet('drawing:'+state.currentDrawing.id, state.currentDrawing);
     const prev = state.drawingIndex.find(d=>d.id===state.currentDrawing.id);
